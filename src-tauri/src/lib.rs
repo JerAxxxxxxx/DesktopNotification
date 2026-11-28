@@ -74,8 +74,8 @@ impl Runtime {
 
 type AppState = Mutex<Runtime>;
 
-const COUNTDOWN_WIDTH: f64 = 164.;
-const COUNTDOWN_HEIGHT: f64 = 52.;
+const COUNTDOWN_WIDTH: f64 = 102.;
+const COUNTDOWN_HEIGHT: f64 = 27.;
 const REMINDER_WIDTH: f64 = 320.;
 const REMINDER_HEIGHT: f64 = 164.;
 
@@ -230,6 +230,23 @@ fn get_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
     Ok(runtime.snapshot())
 }
 
+// An enabled portable EXE may have moved. Refresh its path on save, but
+// a Windows policy that blocks this refresh need not block reminder edits.
+fn autostart_for_save(
+    previous: bool,
+    requested: bool,
+    apply: impl FnOnce() -> Result<bool, String>,
+) -> Result<(Option<bool>, Option<String>), String> {
+    if !previous && !requested {
+        return Ok((None, None));
+    }
+    match apply() {
+        Ok(old) => Ok((Some(old), None)),
+        Err(error) if previous == requested => Ok((None, Some(error))),
+        Err(error) => Err(error),
+    }
+}
+
 #[tauri::command]
 fn save_settings(
     app: tauri::AppHandle,
@@ -240,16 +257,20 @@ fn save_settings(
     let mut runtime = state.lock().map_err(|e| e.to_string())?;
     let previous_settings = runtime.settings.clone();
     let previous_schedule = runtime.scheduler.clone();
-    let previous_autostart = app
-        .autolaunch()
-        .is_enabled()
-        .map_err(|e| format!("无法读取自动启动状态：{e}"))?;
-    if settings.autostart {
-        app.autolaunch().enable()
-    } else {
-        app.autolaunch().disable()
-    }
-    .map_err(|e| format!("无法修改自动启动：{e}"))?;
+    let (rollback_autostart, warning) =
+        autostart_for_save(previous_settings.autostart, settings.autostart, || {
+            let manager = app.autolaunch();
+            let old = manager
+                .is_enabled()
+                .map_err(|e| format!("无法读取自动启动状态：{e}"))?;
+            if settings.autostart {
+                manager.enable()
+            } else {
+                manager.disable()
+            }
+            .map_err(|e| format!("无法修改自动启动：{e}"))?;
+            Ok(old)
+        })?;
     runtime.settings = settings;
     runtime.scheduler.reconfigure();
     let schedule = runtime.settings.schedule()?;
@@ -257,6 +278,9 @@ fn save_settings(
     if let Err(error) = runtime.persist() {
         runtime.settings = previous_settings;
         runtime.scheduler = previous_schedule;
+        let Some(previous_autostart) = rollback_autostart else {
+            return Err(error);
+        };
         let rollback = if previous_autostart {
             app.autolaunch().enable()
         } else {
@@ -271,7 +295,7 @@ fn save_settings(
         &runtime.path,
         format_args!("设置已保存，下班时间 {}", runtime.settings.start_time),
     );
-    runtime.warning = None;
+    runtime.warning = warning;
     let snapshot = runtime.snapshot();
     drop(runtime);
     hide_reminder(&app);
@@ -287,7 +311,11 @@ fn change_reminder(app: &tauri::AppHandle, action: &str) -> Result<Snapshot, Str
     let previous = runtime.scheduler.clone();
     match action {
         "pause" => runtime.scheduler.pause(now),
-        "resume" => runtime.scheduler.resume(&schedule, now),
+        "resume" => {
+            if !runtime.scheduler.resume(&schedule, now) {
+                return Ok(runtime.snapshot());
+            }
+        }
         "snooze" => runtime.scheduler.snooze(&schedule, now),
         _ => return Err("未知操作".into()),
     }
@@ -484,30 +512,7 @@ pub fn run() {
         ])
         .setup(|app| {
             let path = app.path().app_data_dir()?.join("settings.json");
-            let (saved, warning) = match storage::load(&path) {
-                Ok(Some(data)) => match serde_json::from_str::<Saved>(&data).and_then(|saved| {
-                    saved
-                        .settings
-                        .schedule()
-                        .map(|_| saved)
-                        .map_err(serde::de::Error::custom)
-                }) {
-                    Ok(saved) => (saved, None),
-                    Err(error) => {
-                        let backup = path.with_extension(format!(
-                            "invalid-{}.json",
-                            chrono::Local::now().timestamp()
-                        ));
-                        std::fs::rename(&path, backup)?;
-                        (
-                            Saved::default(),
-                            Some(format!("原设置无法读取，已备份并恢复默认设置：{error}")),
-                        )
-                    }
-                },
-                Ok(None) => (Saved::default(), None),
-                Err(error) => return Err(error.into()),
-            };
+            let (saved, warning) = storage::load_settings(&path)?;
             let mut runtime = Runtime {
                 scheduler: saved.daily.restore(),
                 sedentary: SedentaryTimer::default(),
@@ -523,7 +528,14 @@ pub fn run() {
             }
             let schedule = runtime.settings.schedule()?;
             runtime.scheduler.tick(&schedule, clock(), |_| false);
-            runtime.persist()?;
+            // The schedule is already loaded. A temporarily read-only config
+            // directory should not stop the tray or today's reminders.
+            if let Err(error) = runtime.persist() {
+                runtime.warning = Some(match runtime.warning.take() {
+                    Some(warning) => format!("{warning}；{error}"),
+                    None => error,
+                });
+            }
             timing_log(
                 &runtime.path,
                 format_args!("程序启动，下班时间 {}", runtime.settings.start_time),
@@ -556,7 +568,10 @@ pub fn run() {
             )
             .title("下班与加班计时")
             .inner_size(COUNTDOWN_WIDTH, COUNTDOWN_HEIGHT)
-            .background_color(tauri::window::Color(32, 29, 53, 255))
+            .min_inner_size(COUNTDOWN_WIDTH, COUNTDOWN_HEIGHT)
+            .shadow(false)
+            .transparent(true)
+            .background_color(tauri::window::Color(0, 0, 0, 0))
             .resizable(false)
             .decorations(false)
             .always_on_top(true)
@@ -564,6 +579,8 @@ pub fn run() {
             .focused(false)
             .visible(false)
             .build()?;
+            // Windows can clamp very small windows during creation. Resize once the HWND exists.
+            countdown.set_size(tauri::LogicalSize::new(COUNTDOWN_WIDTH, COUNTDOWN_HEIGHT))?;
             place_countdown(&countdown)?;
             if countdown_visible {
                 countdown.show()?;
@@ -685,6 +702,25 @@ fn poll_delay(wall_time: Duration, next: Option<i64>) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_saves_work_with_restricted_autostart_permissions() {
+        let denied = || Err("启动项受限".to_owned());
+        assert_eq!(
+            autostart_for_save(false, false, || panic!("unexpected registry access")).unwrap(),
+            (None, None)
+        );
+        assert_eq!(
+            autostart_for_save(true, true, denied).unwrap(),
+            (None, Some("启动项受限".to_owned()))
+        );
+        assert!(autostart_for_save(false, true, denied).is_err());
+        assert!(autostart_for_save(true, false, denied).is_err());
+        assert_eq!(
+            autostart_for_save(false, true, || Ok(false)).unwrap().0,
+            Some(false)
+        );
+    }
 
     #[test]
     fn polling_wakes_at_the_scheduled_second_even_after_a_slow_previous_check() {

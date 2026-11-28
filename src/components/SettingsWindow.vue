@@ -13,6 +13,7 @@ const settings = ref(structuredClone(defaultSettings));
 const snapshot = ref<Snapshot | null>(null);
 const busy = ref(false);
 const error = ref("");
+const readError = ref("");
 const toast = ref("");
 const now = ref(Date.now());
 const workClock = computed(() =>
@@ -67,14 +68,15 @@ let interval: ReturnType<typeof setInterval>;
 let toastTimer: ReturnType<typeof setTimeout>;
 const unlisteners: UnlistenFn[] = [];
 
-async function refresh(initial = false) {
+async function refresh() {
   if (!connected) return;
   try {
     const data = await invoke<Snapshot>("get_snapshot");
+    if (!snapshot.value) settings.value = structuredClone(data.settings);
     snapshot.value = data;
-    if (initial) settings.value = structuredClone(data.settings);
+    readError.value = "";
   } catch (e) {
-    error.value = String(e);
+    readError.value = `读取设置失败，将自动重试。${e}`;
   }
 }
 function notify(message: string) {
@@ -83,7 +85,7 @@ function notify(message: string) {
   toastTimer = setTimeout(() => (toast.value = ""), 3500);
 }
 async function run(operation: () => Promise<void>) {
-  if (busy.value || !connected) return;
+  if (busy.value || !connected || !snapshot.value) return;
   busy.value = true;
   error.value = "";
   try {
@@ -132,10 +134,10 @@ async function toggleCountdown() {
 onMounted(async () => {
   clockInterval = setInterval(() => { now.value = Date.now(); }, 1000);
   if (connected) {
-    await refresh(true);
+    interval = setInterval(() => void refresh(), 5000);
+    await refresh();
     unlisteners.push(await listen("state-changed", () => refresh()));
     unlisteners.push(await listen("reminder-shown", () => refresh()));
-    interval = setInterval(() => void refresh(), 5000);
   }
 });
 let clockInterval: ReturnType<typeof setInterval>;
@@ -162,8 +164,8 @@ onUnmounted(() => {
     <div v-if="!connected" class="notice">
       当前为界面预览。请在桌面应用中设置和接收提醒。
     </div>
-    <div v-if="error || snapshot?.warning" class="notice error" role="alert">
-      {{ error || snapshot?.warning }}
+    <div v-if="error || readError || snapshot?.warning" class="notice error" role="alert">
+      {{ error || readError || snapshot?.warning }}
     </div>
 
     <section class="hero" :data-phase="workClock.state" aria-label="今日计时">
@@ -183,7 +185,7 @@ onUnmounted(() => {
     <HolidayPanel :now="now" />
 
     <div class="workspace-grid">
-      <form class="settings-card" @submit.prevent="save">
+      <form class="settings-card" :inert="connected && (!snapshot || busy)" @submit.prevent="save">
         <div class="section-heading">
           <div>
             <h2><Icon name="clock" /> 提醒安排</h2>
@@ -283,7 +285,7 @@ onUnmounted(() => {
             ><span class="tiny-dot" />{{
               dirty ? "有尚未保存的修改" : "设置仅保存在这台电脑"
             }}</span
-          ><button class="primary" type="submit" :disabled="busy || !connected">
+          ><button class="primary" type="submit" :disabled="busy || !snapshot">
             <Icon name="check" :size="17" />{{ busy ? "处理中…" : "保存设置" }}
           </button>
         </div>
@@ -340,7 +342,7 @@ onUnmounted(() => {
     <footer class="page-footer">
       <span
         ><Icon name="info" :size="14" />关闭窗口后，提醒仍在托盘中运行。</span
-      ><span>下班啦 <span class="footer-dot">·</span> v0.5.1</span>
+      ><span>下班啦 <span class="footer-dot">·</span> v0.5.2</span>
     </footer>
     <Transition name="toast"
       ><div v-if="toast" class="toast-message" role="status">

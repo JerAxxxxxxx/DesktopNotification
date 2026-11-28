@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { getWorkCountdown } from "../countdown";
+import { compactClockText, getWorkCountdown } from "../countdown";
 import type { Settings, Snapshot } from "../types";
 import Icon from "./AppIcon.vue";
 
@@ -115,8 +115,8 @@ onUnmounted(() => {
     <div
       class="float-grip"
       tabindex="0"
-      title="双击打开设置"
-      aria-label="计时区域，双击或按回车打开设置"
+      :title="caption + ' · 双击打开设置'"
+      :aria-label="[caption, clock && clock.state !== 'dayOff' ? clock.value : '', '双击或按回车打开设置'].join(' ')"
       @click.left="clickGrip"
       @keydown.enter.prevent="openSettings"
       @pointerdown="beginDrag"
@@ -125,12 +125,10 @@ onUnmounted(() => {
       @pointercancel="finishDrag"
       @lostpointercapture="finishDrag"
     >
-      <span class="float-symbol"><Icon :name="clock?.state === 'dayOff' ? 'leaf' : clock?.state === 'overtime' ? 'moon' : 'sun'" :size="16" /></span>
-      <div class="float-copy">
-        <p class="float-caption">{{ caption }}</p>
-        <p v-if="clock && clock.state !== 'dayOff'" class="float-time">{{ clock.value }}</p>
-        <p v-else class="float-status">{{ clock?.state === 'dayOff' ? '今天休息' : failed ? '无法读取' : '正在读取…' }}</p>
-      </div>
+      <span class="float-line" aria-hidden="true"></span>
+      <span v-if="failed" class="float-status">操作失败</span>
+      <span v-else-if="clock" class="float-time">{{ compactClockText(clock) }}</span>
+      <span v-else class="float-status">读取中</span>
     </div>
     <button class="float-close" title="隐藏悬浮窗" aria-label="隐藏悬浮窗" @click="hide">
       <Icon name="close" :size="12" />
@@ -140,80 +138,59 @@ onUnmounted(() => {
 
 <style>
 html.countdown-mode {
-  background: #201d35;
-  color: #fcf8ff;
+  background: transparent;
+  color: #343e44;
   overflow: hidden;
 }
 .float-clock {
-  --float-accent: #d0c1ff;
-  --float-glow: #453967;
-  position: relative;
+  --indicator: #838e94;
   height: 100vh;
   display: flex;
-  border: 1px solid #ffffff28;
-  border-radius: 8px;
-  background: radial-gradient(ellipse at 5% -80%, var(--float-glow) 25%, #201d35 75%);
+  align-items: stretch;
+  background: #f6f7f7;
+  border: 1px solid #c6cbcc;
+  border-radius: 5px;
   user-select: none;
 }
-.float-clock[data-phase="overtime"] {
-  --float-accent: #ffd0a6;
-  --float-glow: #694340;
-}
-.float-clock[data-phase="soon"] {
-  --float-accent: #a9f2d9;
-  --float-glow: #27645b;
-  background: radial-gradient(ellipse at 5% -70%, var(--float-glow) 25%, #16312f 80%);
-}
-.float-clock[data-phase="dayOff"] {
-  --float-accent: #b5e8ce;
-  --float-glow: #37585c;
-}
+.float-clock[data-phase="soon"] { --indicator: #438a78; }
+.float-clock[data-phase="overtime"] { --indicator: #b07147; }
 .float-grip {
-  cursor: grab;
-  touch-action: none;
+  flex: 1;
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex: 1;
-  padding: 0 24px 0 8px;
+  gap: 5px;
+  padding-left: 4px;
+  cursor: grab;
+  touch-action: none;
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
 }
 .float-grip:active { cursor: grabbing; }
-.float-grip:focus-visible { outline: 2px solid var(--float-accent); outline-offset: -3px; border-radius: 7px; }
-.float-symbol {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  flex: 0 0 auto;
-  border: 1px solid #ffffff25;
-  border-radius: 8px;
-  color: var(--float-accent);
-  background: #ffffff12;
-}
-.float-caption {
-  color: var(--float-accent);
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.12em;
+.float-line {
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  background: var(--indicator);
 }
 .float-time {
-  font-size: 22px;
-  font-weight: 650;
+  font-family: Consolas, "Microsoft YaHei UI", monospace;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.2px;
-  line-height: 1.16;
 }
-.float-status { font-size: 16px; font-weight: 650; line-height: 1.4; }
 .float-close {
-  position: absolute;
-  right: 3px;
-  top: 3px;
-  width: 20px;
-  height: 20px;
+  flex: 0 0 16px;
   padding: 0;
-  color: #e0d9ef;
-  background: #ffffff0d;
-  border-radius: 7px;
+  opacity: 0;
+  pointer-events: none;
+  background: transparent;
+  color: #56636b;
+  border-radius: 3px;
 }
-.float-close:hover { background: #ffffff24; }
+.float-clock:is(:hover, :has(:focus-visible)) .float-close {
+  opacity: 1;
+  pointer-events: auto;
+}
+.float-close:hover { background: #e1e5e6; }
+.float-clock :focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
 </style>

@@ -4,6 +4,11 @@ type WorkCountdown =
   | { state: "counting" | "soon" | "overtime"; value: string }
   | { state: "dayOff" };
 
+export function compactClockText(clock: WorkCountdown): string {
+  if (clock.state === "dayOff") return "休息日";
+  return clock.state === "overtime" ? "+" + clock.value : clock.value;
+}
+
 export function getWorkCountdown(
   settings: Pick<Settings, "startTime" | "days">,
   now: number,

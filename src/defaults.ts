@@ -1,10 +1,10 @@
 import type { Settings } from "./types";
 
 export const defaultSettings: Settings = {
-  startTime: "18:00",
-  endTime: "21:00",
+  startTime: "18:30",
+  endTime: "23:59",
   intervalMinutes: 10,
-  sedentaryMinutes: 0,
+  sedentaryMinutes: 45,
   days: [true, true, true, true, true, false, false],
   message: "今天也辛苦了，收拾一下，准备下班吧。",
   sound: true,

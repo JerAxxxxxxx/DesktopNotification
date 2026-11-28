@@ -8,6 +8,8 @@ pub struct Settings {
     pub start_time: String,
     pub end_time: String,
     pub interval_minutes: u16,
+    // Configurations predating sedentary reminders keep them disabled.
+    #[serde(default)]
     pub sedentary_minutes: u16,
     pub days: [bool; 7],
     pub message: String,
@@ -18,11 +20,11 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            start_time: "18:00".into(),
-            end_time: "21:00".into(),
+            start_time: "18:30".into(),
+            end_time: "23:59".into(),
             interval_minutes: 10,
-            sedentary_minutes: 0,
-            days: Schedule::default().days,
+            sedentary_minutes: 45,
+            days: [true, true, true, true, true, false, false],
             message: "今天也辛苦了，收拾一下，准备下班吧。".into(),
             sound: true,
             autostart: false,
@@ -205,8 +207,8 @@ mod tests {
         let now = Clock {
             date: 1,
             weekday: 0,
-            second: 64800,
-            timestamp: 151200,
+            second: 18 * 3600 + 30 * 60,
+            timestamp: 86400 + 18 * 3600 + 30 * 60,
             offset: 0,
         };
         assert!(!scheduler.tick(&config, now, |_| true));
@@ -215,7 +217,7 @@ mod tests {
             Clock {
                 date: 2,
                 weekday: 1,
-                timestamp: 237600,
+                timestamp: now.timestamp + 86400,
                 ..now
             },
             |_| true

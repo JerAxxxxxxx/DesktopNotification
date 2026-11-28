@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getWorkCountdown } from "../src/countdown.ts";
+import { getWorkCountdown, compactClockText } from "../src/countdown.ts";
 
 const settings = {
   startTime: "18:00",
@@ -8,6 +8,17 @@ const settings = {
 };
 const local = (day, hour, minute, second = 0, ms = 0) =>
   new Date(2026, 10, day, hour, minute, second, ms).getTime();
+
+test("floating clock keeps seconds visible before and after the overtime boundary", () => {
+  const display = (hour, minute, second) =>
+    compactClockText(getWorkCountdown(settings, local(18, hour, minute, second)));
+  assert.equal(display(17, 0, 59), "00:59:01");
+  assert.equal(display(17, 30, 0), "00:30:00");
+  assert.equal(display(17, 59, 59), "00:00:01");
+  assert.equal(display(18, 0, 0), "+00:00:00");
+  assert.equal(display(18, 1, 59), "+00:01:59");
+  assert.equal(compactClockText({ state: "dayOff" }), "休息日");
+});
 
 test("counts down to the configured local off-work time", () => {
   assert.deepEqual(getWorkCountdown(settings, local(18, 16, 57, 59)), {

@@ -6,8 +6,9 @@ pub struct Schedule {
     pub days: [bool; 7],
 }
 
-impl Default for Schedule {
-    fn default() -> Self {
+#[cfg(test)]
+impl Schedule {
+    pub(crate) fn weekday_evening_fixture() -> Self {
         Self {
             start: 1080,
             end: 1260,
@@ -81,7 +82,8 @@ impl Scheduler {
         let interval = i64::from(config.interval) * 60;
         let due = self.next.unwrap_or_else(|| {
             self.last_shown
-                .map_or(start, |last| (last + interval).max(start))
+                .filter(|&last| last >= start)
+                .map_or(start, |last| last.saturating_add(interval))
         });
         self.next = (due < end).then_some(due.max(start));
         let Some(next) = self.next else { return false };
@@ -98,11 +100,15 @@ impl Scheduler {
         self.paused = true;
         self.next = None;
     }
-    pub fn resume(&mut self, config: &Schedule, now: Clock) {
+    pub fn resume(&mut self, config: &Schedule, now: Clock) -> bool {
+        if !self.paused {
+            return false;
+        }
         self.paused = false;
         self.next = None;
         self.last_shown = None;
         self.tick(config, now, |_| false);
+        true
     }
     pub fn snooze(&mut self, config: &Schedule, now: Clock) {
         self.tick(config, now, |_| false);
@@ -135,9 +141,22 @@ mod tests {
     }
 
     #[test]
+    fn default_schedule_stops_at_2359_and_starts_fresh_next_day() {
+        let config = crate::model::Settings::default().schedule().unwrap();
+        let mut scheduler = Scheduler::default();
+        assert!(!scheduler.tick(&config, at(1, 0, 18, 29), |_| true));
+        assert!(scheduler.tick(&config, at(1, 0, 18, 30), |_| true));
+        assert!(scheduler.tick(&config, at(1, 0, 23, 50), |_| true));
+        assert_eq!(scheduler.next, None);
+        assert!(!Scheduler::default().tick(&config, at(1, 0, 23, 59), |_| true));
+        assert!(!scheduler.tick(&config, at(2, 1, 0, 0), |_| true));
+        assert_eq!(scheduler.next, Some(at(2, 1, 18, 30).timestamp));
+    }
+
+    #[test]
     fn failed_delivery_retries_on_the_next_check() {
         let mut scheduler = Scheduler::default();
-        let config = Schedule::default();
+        let config = Schedule::weekday_evening_fixture();
         assert!(!scheduler.tick(&config, at(1, 0, 18, 0), |_| false));
         assert!(scheduler.tick(&config, at(1, 0, 18, 1), |_| true));
         assert_eq!(scheduler.next, Some(at(1, 0, 18, 11).timestamp));
@@ -149,7 +168,7 @@ mod tests {
     fn unavailable_at_1830_keeps_original_deadline_until_1843() {
         let config = Schedule {
             start: 18 * 60 + 30,
-            ..Schedule::default()
+            ..Schedule::weekday_evening_fixture()
         };
         let mut scheduler = Scheduler::default();
         let due = at(1, 0, 18, 30);
@@ -161,7 +180,7 @@ mod tests {
 
     #[test]
     fn first_reminder_fires_at_start_and_not_twice() {
-        let c = Schedule::default();
+        let c = Schedule::weekday_evening_fixture();
         let mut s = Scheduler::default();
         assert!(!s.tick(&c, at(1, 0, 17, 59), |_| true));
         assert!(s.tick(&c, at(1, 0, 18, 0), |_| true));
@@ -169,7 +188,7 @@ mod tests {
     }
     #[test]
     fn repeats_only_after_the_interval() {
-        let c = Schedule::default();
+        let c = Schedule::weekday_evening_fixture();
         let mut s = Scheduler::default();
         assert!(s.tick(&c, at(1, 0, 18, 0), |_| true));
         assert!(!s.tick(&c, at(1, 0, 18, 9), |_| true));
@@ -177,7 +196,7 @@ mod tests {
     }
     #[test]
     fn missed_reminders_merge_into_one_after_resume() {
-        let c = Schedule::default();
+        let c = Schedule::weekday_evening_fixture();
         let mut s = Scheduler::default();
         s.tick(&c, at(1, 0, 18, 0), |_| true);
         assert!(!s.tick(&c, at(1, 0, 18, 30), |_| false));
@@ -187,7 +206,7 @@ mod tests {
     }
     #[test]
     fn pause_survives_same_day_but_resets_next_day() {
-        let c = Schedule::default();
+        let c = Schedule::weekday_evening_fixture();
         let mut s = Scheduler::default();
         s.pause(at(1, 0, 17, 0));
         assert!(!s.tick(&c, at(1, 0, 18, 0), |_| true));
@@ -195,7 +214,7 @@ mod tests {
     }
     #[test]
     fn no_reminder_on_weekends_or_at_cutoff() {
-        let c = Schedule::default();
+        let c = Schedule::weekday_evening_fixture();
         let mut s = Scheduler::default();
         assert!(!s.tick(&c, at(1, 5, 18, 0), |_| true));
         assert_eq!(s.next, None);
@@ -204,7 +223,7 @@ mod tests {
     }
     #[test]
     fn snooze_moves_next_reminder_and_respects_cutoff() {
-        let c = Schedule::default();
+        let c = Schedule::weekday_evening_fixture();
         let mut s = Scheduler::default();
         s.tick(&c, at(1, 0, 18, 0), |_| true);
         s.snooze(&c, at(1, 0, 18, 5));
@@ -215,7 +234,7 @@ mod tests {
     }
     #[test]
     fn resume_clears_pause_and_reminds_when_due() {
-        let c = Schedule::default();
+        let c = Schedule::weekday_evening_fixture();
         let mut s = Scheduler::default();
         s.pause(at(1, 0, 18, 0));
         s.resume(&c, at(1, 0, 18, 5));
@@ -223,7 +242,7 @@ mod tests {
     }
     #[test]
     fn moving_clock_back_does_not_repeat_previous_reminder() {
-        let c = Schedule::default();
+        let c = Schedule::weekday_evening_fixture();
         let mut s = Scheduler::default();
         s.tick(&c, at(1, 0, 18, 10), |_| true);
         assert!(!s.tick(&c, at(1, 0, 18, 0), |_| true));
@@ -232,7 +251,7 @@ mod tests {
     }
     #[test]
     fn reconfigure_applies_new_start_time_without_repeating() {
-        let mut c = Schedule::default();
+        let mut c = Schedule::weekday_evening_fixture();
         let mut s = Scheduler::default();
         s.tick(&c, at(1, 0, 17, 0), |_| true);
         c.start = 1020;
@@ -242,10 +261,32 @@ mod tests {
         assert!(!s.tick(&c, at(1, 0, 17, 0), |_| true));
     }
     #[test]
+    fn moving_offwork_later_honors_the_new_first_reminder() {
+        let mut config = Schedule::weekday_evening_fixture();
+        let mut scheduler = Scheduler::default();
+        assert!(scheduler.tick(&config, at(1, 0, 18, 0), |_| true));
+        config.start = 18 * 60 + 5;
+        scheduler.reconfigure();
+        assert!(!scheduler.tick(&config, at(1, 0, 18, 1), |_| true));
+        assert!(scheduler.tick(&config, at(1, 0, 18, 5), |_| true));
+        assert!(!scheduler.tick(&config, at(1, 0, 18, 5), |_| true));
+    }
+
+    #[test]
+    fn redundant_resume_preserves_a_snoozed_reminder() {
+        let config = Schedule::weekday_evening_fixture();
+        let mut scheduler = Scheduler::default();
+        scheduler.snooze(&config, at(1, 0, 18, 1));
+        scheduler.resume(&config, at(1, 0, 18, 2));
+        assert!(!scheduler.tick(&config, at(1, 0, 18, 2), |_| true));
+        assert!(scheduler.tick(&config, at(1, 0, 18, 11), |_| true));
+    }
+
+    #[test]
     fn invalid_intervals_times_and_empty_days_are_rejected() {
         let mut c = Schedule {
             interval: 0,
-            ..Schedule::default()
+            ..Schedule::weekday_evening_fixture()
         };
         assert!(c.validate().is_err());
         c.interval = 1441;

@@ -62,7 +62,7 @@ mod tests {
         for second in (0..=3604).step_by(2) {
             timer.tick(
                 at(second),
-                &Schedule::default(),
+                &Schedule::weekday_evening_fixture(),
                 30,
                 || true,
                 || {
@@ -84,7 +84,7 @@ mod tests {
         {
             timer.tick(
                 at(second),
-                &Schedule::default(),
+                &Schedule::weekday_evening_fixture(),
                 if second < 7900 { 30 } else { 60 },
                 || second != 1500,
                 || {
@@ -112,7 +112,7 @@ mod tests {
         ] {
             timer.tick(
                 now,
-                &Schedule::default(),
+                &Schedule::weekday_evening_fixture(),
                 minutes,
                 || panic!("outside reminder hours"),
                 || panic!("unexpected reminder"),
