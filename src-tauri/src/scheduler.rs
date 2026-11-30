@@ -141,14 +141,14 @@ mod tests {
     }
 
     #[test]
-    fn default_schedule_stops_at_2359_and_starts_fresh_next_day() {
+    fn default_schedule_stops_at_2300_and_starts_fresh_next_day() {
         let config = crate::model::Settings::default().schedule().unwrap();
         let mut scheduler = Scheduler::default();
         assert!(!scheduler.tick(&config, at(1, 0, 18, 29), |_| true));
         assert!(scheduler.tick(&config, at(1, 0, 18, 30), |_| true));
-        assert!(scheduler.tick(&config, at(1, 0, 23, 50), |_| true));
+        assert!(scheduler.tick(&config, at(1, 0, 22, 50), |_| true));
         assert_eq!(scheduler.next, None);
-        assert!(!Scheduler::default().tick(&config, at(1, 0, 23, 59), |_| true));
+        assert!(!Scheduler::default().tick(&config, at(1, 0, 23, 0), |_| true));
         assert!(!scheduler.tick(&config, at(2, 1, 0, 0), |_| true));
         assert_eq!(scheduler.next, Some(at(2, 1, 18, 30).timestamp));
     }

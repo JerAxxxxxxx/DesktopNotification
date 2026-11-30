@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getHolidayCountdowns } from "../src/holidays.ts";
+import { getHolidayCountdowns, getRestCountdown } from "../src/holidays.ts";
 
 const at = (value) => new Date(value).getTime();
 
@@ -17,11 +17,89 @@ test("春节倒数到放假首日，假期末日仍显示放假中", () => {
   const before = spring("2027-02-04T23:30:00+08:00");
   assert.deepEqual([before.status, before.daysUntil, before.duration], ["upcoming", 1, 9]);
   assert.equal(spring("2027-02-13T23:59:59+08:00").status, "ongoing");
-  assert.equal(spring("2027-02-14T00:00:00+08:00").status, "past");
+  assert.equal(spring("2027-02-14T00:00:00+08:00"), undefined);
 });
 
 test("已有年份数据到期后不会拿旧日期计算下一年倒计时", () => {
   const rows = getHolidayCountdowns(at("2028-01-01T00:00:00+08:00"));
-  assert.equal(rows.length, 7);
-  assert.ok(rows.every((item) => item.status === "past" && item.daysUntil === null));
+  assert.deepEqual(rows, []);
+});
+
+test("假期列表从今天起按时间顺序跨年展示", () => {
+  const from = date => getHolidayCountdowns(at(date + "T12:00:00+08:00"));
+  const autumn = from("2026-10-07");
+  assert.deepEqual(autumn.slice(0, 2).map(row => row.start), ["2026-10-01", "2027-01-01"]);
+  assert.equal(autumn[0].status, "ongoing");
+  const november = from("2026-11-30");
+  assert.equal(november.length, 7);
+  assert.deepEqual(november.slice(0, 2).map(row => row.name), ["元旦", "春节"]);
+  assert.equal(november[0].daysUntil, 32);
+});
+
+test("最近休息日按实际日历跳过补班，周末与假期重合时只返回节名", () => {
+  for (const [date, expectedDate, name, daysUntil] of [
+    ["2026-11-30", "2026-12-05", "周末", 5],
+    ["2026-12-31", "2027-01-01", "元旦", 1],
+    ["2027-01-31", "2027-02-05", "春节", 5],
+    ["2027-02-14", "2027-02-20", "周末", 6],
+    ["2027-05-01", "2027-05-01", "劳动节", 0],
+    ["2027-05-07", "2027-05-09", "周末", 2],
+    ["2027-05-08", "2027-05-09", "周末", 1],
+    ["2027-05-09", "2027-05-09", "周末", 0],
+    ["2027-06-08", "2027-06-09", "端午节", 1],
+    ["2027-09-26", "2027-10-01", "国庆节", 5],
+    ["2027-10-09", "2027-10-10", "周末", 1],
+  ]) {
+    assert.deepEqual(getRestCountdown(at(date + "T00:00:00+08:00")), {date: expectedDate, name, daysUntil});
+  }
+  assert.equal(getRestCountdown(at("2027-05-08T15:59:59Z")).daysUntil, 1);
+  assert.equal(getRestCountdown(at("2027-05-08T16:00:00Z")).daysUntil, 0);
+  assert.equal(getRestCountdown(at("2027-12-31T12:00:00+08:00")), null);
+});
+test("五月月历从周一排起，休、班和普通双休互斥", async () => {
+  const { monthCells } = await import("../src/holidays.ts");
+  const cells = monthCells("2027-05");
+  assert.equal(cells.length, 42);
+  assert.equal(cells[0].date, "2027-04-26");
+  assert.equal(cells.at(-1).date, "2027-06-06");
+  const on = date => cells.find(cell => cell.date === "2027-05-" + date);
+  assert.equal(on("01").name, "劳动节");
+  assert.equal(on("05").kind, "holiday");
+  assert.equal(on("06").kind, "work");
+  assert.equal(on("08").kind, "makeup");
+  assert.equal(on("08").name, "劳动节");
+  assert.equal(on("09").kind, "weekend");
+  assert.equal(monthCells("2026-01")[0].kind, "unknown");
+
+});
+test("农历月初显示月份，春节切年并保留闰月", async () => {
+  const { lunarDate } = await import("../src/almanac.ts");
+  assert.equal(lunarDate("2027-02-05").full, "丙午年 腊月廿九");
+  assert.deepEqual(lunarDate("2027-02-06"), { label: "正月", full: "丁未年 正月初一", solarTerm: "" });
+  assert.equal(lunarDate("2027-02-07").label, "初二");
+  assert.deepEqual(lunarDate("2025-07-25"), { label: "闰六月", full: "乙巳年 闰六月初一", solarTerm: "" });
+});
+
+test("2027 年只有节气当天返回对应名称（香港天文台公农历对照表）", async () => {
+  const { lunarDate } = await import("../src/almanac.ts");
+  const expected = [
+    "01-05 小寒", "01-20 大寒", "02-04 立春", "02-19 雨水", "03-06 惊蛰", "03-21 春分",
+    "04-05 清明", "04-20 谷雨", "05-06 立夏", "05-21 小满", "06-06 芒种", "06-21 夏至",
+    "07-07 小暑", "07-23 大暑", "08-08 立秋", "08-23 处暑", "09-08 白露", "09-23 秋分",
+    "10-08 寒露", "10-23 霜降", "11-07 立冬", "11-22 小雪", "12-07 大雪", "12-22 冬至",
+  ];
+  const actual = [];
+  for (let day = Date.UTC(2027, 0, 1); day < Date.UTC(2028, 0, 1); day += 86_400_000) {
+    const date = new Date(day).toISOString().slice(0, 10);
+    const { solarTerm } = lunarDate(date);
+    if (solarTerm) actual.push(date.slice(5) + " " + solarTerm);
+  }
+  assert.deepEqual(actual, expected);
+});
+
+test("黄历按所选公历日期返回当日宜忌", async () => {
+  const { dailyAlmanac } = await import("../src/almanac.ts");
+  assert.ok(dailyAlmanac("2027-05-08").yi.includes("沐浴"));
+  assert.deepEqual(dailyAlmanac("2027-05-08").ji, ["诸事不宜"]);
+  assert.deepEqual(dailyAlmanac("2027-02-05").ji, ["无"]);
 });

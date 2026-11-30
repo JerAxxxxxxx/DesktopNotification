@@ -1,20 +1,7 @@
-export const holidayYear = 2027;
+import dates from "./work-calendar.json" with { type: "json" };
 
-interface Holiday {
-  name: string;
-  start: string;
-  end: string;
-}
-
-const holidays: readonly Holiday[] = [
-  { name: "元旦", start: "2027-01-01", end: "2027-01-03" },
-  { name: "春节", start: "2027-02-05", end: "2027-02-13" },
-  { name: "清明节", start: "2027-04-03", end: "2027-04-05" },
-  { name: "劳动节", start: "2027-05-01", end: "2027-05-05" },
-  { name: "端午节", start: "2027-06-09", end: "2027-06-09" },
-  { name: "中秋节", start: "2027-09-15", end: "2027-09-15" },
-  { name: "国庆节", start: "2027-10-01", end: "2027-10-07" },
-];
+export const holidayYear = Number(dates.lastDate.slice(0, 4));
+const holidays = dates.holidays;
 
 const dayMs = 86_400_000;
 const beijingOffsetMs = 8 * 60 * 60 * 1000;
@@ -26,15 +13,53 @@ const calendar = holidays.map((holiday) => {
   return { holiday, first, last, duration: last - first + 1 };
 });
 
+const makeUpDays: Readonly<Record<string, string>> = dates.makeUpDays;
+export const { firstDate, lastDate } = dates;
+const lastCoveredDay = dayNumber(lastDate);
+const beijingDay = (now: number) => Math.floor((now + beijingOffsetMs) / dayMs);
+const isoDay = (day: number) => new Date(day * dayMs).toISOString().slice(0, 10);
+export const beijingDate = (now: number) => isoDay(beijingDay(now));
+
+function calendarDay(day: number) {
+  const date = isoDay(day);
+  if (date < firstDate || date > lastDate) return { date, kind: "unknown", name: "" } as const;
+  if (makeUpDays[date]) return { date, kind: "makeup", name: makeUpDays[date] } as const;
+  const match = calendar.find(({ first, last }) => first <= day && day <= last);
+  if (match) return { date, kind: "holiday", name: match.holiday.name } as const;
+  const weekday = new Date(day * dayMs).getUTCDay();
+  if (weekday === 0 || weekday === 6) return { date, kind: "weekend", name: "周末" } as const;
+  return { date, kind: "work", name: "工作日" } as const;
+}
+
+export function officialWorkday(date: string) {
+  const { kind } = calendarDay(dayNumber(date));
+  return kind === "unknown" ? undefined : kind === "work" || kind === "makeup";
+}
+
+export function monthCells(month: string) {
+  const start = dayNumber(month + "-01");
+  const mondayOffset = (new Date(start * dayMs).getUTCDay() + 6) % 7;
+  return Array.from({ length: 42 }, (_, index) => calendarDay(start - mondayOffset + index));
+}
+
+export function getRestCountdown(now: number) {
+  const today = beijingDay(now);
+  if (today < dayNumber(firstDate)) return null;
+  for (let day = today; day <= lastCoveredDay; day++) {
+    const { date, kind, name } = calendarDay(day);
+    if (kind === "holiday" || kind === "weekend") return { date, name, daysUntil: day - today };
+  }
+  return null;
+}
+
 export function getHolidayCountdowns(now: number) {
-  const today = Math.floor((now + beijingOffsetMs) / dayMs);
-  return calendar.map(({ holiday, first, last, duration }) => {
-    const status = today < first ? "upcoming" : today <= last ? "ongoing" : "past";
-    return {
+  const today = beijingDay(now);
+  return calendar
+    .filter(({ last }) => last >= today)
+    .map(({ holiday, first, duration }) => ({
       ...holiday,
       duration,
-      status,
-      daysUntil: status === "past" ? null : Math.max(0, first - today),
-    };
-  });
+      status: today < first ? "upcoming" : "ongoing",
+      daysUntil: Math.max(0, first - today),
+    }));
 }

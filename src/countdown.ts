@@ -1,3 +1,4 @@
+import { officialWorkday } from "./holidays.ts";
 import type { Settings } from "./types";
 
 type WorkCountdown =
@@ -9,12 +10,19 @@ export function compactClockText(clock: WorkCountdown): string {
   return clock.state === "overtime" ? "+" + clock.value : clock.value;
 }
 
+export function localDateKey(date: Date) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+}
+
 export function getWorkCountdown(
-  settings: Pick<Settings, "startTime" | "days">,
+  settings: Pick<Settings, "startTime" | "days" | "followHolidayCalendar">,
   now: number,
+  temporaryWorkDate?: string | null,
 ): WorkCountdown {
   const target = new Date(now);
-  if (!settings.days[(target.getDay() + 6) % 7]) return { state: "dayOff" };
+  const date = localDateKey(target);
+  const official = settings.followHolidayCalendar ? officialWorkday(date) : undefined;
+  if (date !== temporaryWorkDate && !(official ?? settings.days[(target.getDay() + 6) % 7])) return { state: "dayOff" };
 
   const hours = Number(settings.startTime.slice(0, 2));
   const minutes = Number(settings.startTime.slice(3, 5));

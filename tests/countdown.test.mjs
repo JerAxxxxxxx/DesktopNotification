@@ -68,3 +68,14 @@ test("shows day-off when today's weekday is disabled", () => {
   assert.deepEqual(getWorkCountdown(settings, local(21, 9, 0)), { state: "dayOff" });
   assert.deepEqual(getWorkCountdown(settings, local(21, 23, 0)), { state: "dayOff" });
 });
+test("法定调休与临时上班按当天生效，也能沿用按星期排班", () => {
+  const standard = { startTime: "18:30", days: [true,true,true,true,true,false,false] };
+  const official = { ...standard, followHolidayCalendar: true };
+  const at = (month, day, year = 2027) => new Date(year, month - 1, day, 9).getTime();
+  assert.equal(getWorkCountdown(standard, at(5,8)).state, "dayOff");
+  assert.equal(getWorkCountdown(official, at(5,8)).state, "counting");
+  assert.equal(getWorkCountdown(official, at(5,3)).state, "dayOff");
+  assert.equal(getWorkCountdown(official, at(5,3), "2027-05-03").state, "counting");
+  assert.equal(getWorkCountdown(official, at(5,4), "2027-05-03").state, "dayOff");
+  assert.equal(getWorkCountdown(official, at(1,3,2028)).state, "counting");
+});

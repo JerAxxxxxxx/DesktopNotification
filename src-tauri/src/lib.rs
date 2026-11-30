@@ -1,9 +1,11 @@
 mod model;
 mod platform;
+mod position;
 mod reminder_lifetime;
 mod scheduler;
 mod sedentary;
 mod storage;
+mod work_calendar;
 
 use model::{Daily, Saved, Settings, Snapshot, clock};
 use reminder_lifetime::{CardKind, ReminderCard, ReminderLifetime};
@@ -24,6 +26,8 @@ use tauri_plugin_autostart::ManagerExt;
 struct Runtime {
     settings: Settings,
     countdown_visible: bool,
+    countdown_position: Option<position::Placement>,
+    temporary_work_date: Option<chrono::NaiveDate>,
     scheduler: Scheduler,
     sedentary: SedentaryTimer,
     waiting_for_desktop: Option<i64>,
@@ -36,24 +40,32 @@ impl Runtime {
         let saved = Saved {
             settings: self.settings.clone(),
             daily: Daily::from(&self.scheduler),
+            countdown_position: self.countdown_position.clone(),
+            temporary_work_date: self.temporary_work_date,
             countdown_visible: self.countdown_visible,
         };
         let data = serde_json::to_string_pretty(&saved).map_err(|e| e.to_string())?;
         storage::save(&self.path, &data).map_err(|e| format!("无法保存设置：{e}"))
+    }
+    fn schedule_at(&self, now: scheduler::Clock) -> Result<scheduler::Schedule, String> {
+        let mut schedule = self.settings.schedule()?;
+        if let Some(date) = chrono::NaiveDate::from_num_days_from_ce_opt(now.date) {
+            schedule.days[now.weekday] = self.temporary_work_date == Some(date)
+                || work_calendar::is_workday(&self.settings, date, now.weekday);
+        }
+        Ok(schedule)
     }
     fn snapshot(&self) -> Snapshot {
         self.snapshot_at(clock())
     }
 
     fn snapshot_at(&self, now: scheduler::Clock) -> Snapshot {
+        let schedule = self.schedule_at(now).expect("validated settings");
         let phase = if self.scheduler.paused {
             "paused"
-        } else if !self.settings.days[now.weekday] {
+        } else if !schedule.days[now.weekday] {
             "dayOff"
-        } else if self.scheduler.next.is_none()
-            || now.second
-                >= u32::from(self.settings.schedule().expect("validated settings").end) * 60
-        {
+        } else if self.scheduler.next.is_none() || now.second >= u32::from(schedule.end) * 60 {
             "finished"
         } else if self.scheduler.next.is_some_and(|n| n <= now.timestamp) {
             "due"
@@ -61,6 +73,7 @@ impl Runtime {
             "scheduled"
         };
         Snapshot {
+            temporary_work_date: self.temporary_work_date,
             settings: self.settings.clone(),
             countdown_visible: self.countdown_visible,
             paused: self.scheduler.paused,
@@ -94,19 +107,6 @@ fn hide_reminder(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("reminder") {
         let _ = window.hide();
     }
-}
-
-fn place_countdown(window: &tauri::WebviewWindow) -> tauri::Result<()> {
-    if let Some(monitor) = window.primary_monitor()? {
-        let area = monitor.work_area();
-        let scale = monitor.scale_factor();
-        window.set_position(tauri::PhysicalPosition::new(
-            area.position.x
-                + (f64::from(area.size.width) - (COUNTDOWN_WIDTH + 20.) * scale).max(0.) as i32,
-            area.position.y + (20. * scale) as i32,
-        ))?;
-    }
-    Ok(())
 }
 
 fn change_countdown_visibility(
@@ -143,7 +143,12 @@ fn set_countdown_visibility(app: tauri::AppHandle, visible: bool) -> Result<(), 
 }
 
 #[tauri::command]
-fn move_countdown(window: tauri::WebviewWindow, x: f64, y: f64) -> Result<(), String> {
+fn move_countdown(
+    window: tauri::WebviewWindow,
+    x: f64,
+    y: f64,
+    finished: Option<bool>,
+) -> Result<(), String> {
     if window.label() != "countdown"
         || !(0. ..=COUNTDOWN_WIDTH).contains(&x)
         || !(0. ..=COUNTDOWN_HEIGHT).contains(&y)
@@ -157,7 +162,17 @@ fn move_countdown(window: tauri::WebviewWindow, x: f64, y: f64) -> Result<(), St
             (cursor.x - x * scale).round() as i32,
             (cursor.y - y * scale).round() as i32,
         ))
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if finished == Some(true) {
+        let placement = position::capture(&window).map_err(|e| e.to_string())?;
+        if let Some(placement) = placement {
+            let state = window.state::<AppState>();
+            let mut runtime = state.lock().map_err(|e| e.to_string())?;
+            runtime.countdown_position = Some(placement);
+            runtime.persist()?;
+        }
+    }
+    Ok(())
 }
 
 fn show_reminder(
@@ -273,8 +288,9 @@ fn save_settings(
         })?;
     runtime.settings = settings;
     runtime.scheduler.reconfigure();
-    let schedule = runtime.settings.schedule()?;
-    runtime.scheduler.tick(&schedule, clock(), |_| false);
+    let now = clock();
+    let schedule = runtime.schedule_at(now)?;
+    runtime.scheduler.tick(&schedule, now, |_| false);
     if let Err(error) = runtime.persist() {
         runtime.settings = previous_settings;
         runtime.scheduler = previous_schedule;
@@ -307,8 +323,9 @@ fn change_reminder(app: &tauri::AppHandle, action: &str) -> Result<Snapshot, Str
     let state = app.state::<AppState>();
     let mut runtime = state.lock().map_err(|e| e.to_string())?;
     let now = clock();
-    let schedule = runtime.settings.schedule()?;
+    let schedule = runtime.schedule_at(now)?;
     let previous = runtime.scheduler.clone();
+    let old_date = runtime.temporary_work_date;
     match action {
         "pause" => runtime.scheduler.pause(now),
         "resume" => {
@@ -316,11 +333,22 @@ fn change_reminder(app: &tauri::AppHandle, action: &str) -> Result<Snapshot, Str
                 return Ok(runtime.snapshot());
             }
         }
+        "work_today" | "cancel_work_today" => {
+            let date = chrono::NaiveDate::from_num_days_from_ce_opt(now.date).ok_or("日期无效")?;
+            runtime.temporary_work_date = (action == "work_today").then_some(date);
+            runtime.scheduler.reconfigure();
+            if action == "work_today" {
+                runtime.scheduler.paused = false;
+            }
+            let updated = runtime.schedule_at(now)?;
+            runtime.scheduler.tick(&updated, now, |_| false);
+        }
         "snooze" => runtime.scheduler.snooze(&schedule, now),
         _ => return Err("未知操作".into()),
     }
     if let Err(error) = runtime.persist() {
         runtime.scheduler = previous;
+        runtime.temporary_work_date = old_date;
         return Err(error);
     }
     timing_log(&runtime.path, format_args!("提醒操作 {action}"));
@@ -412,7 +440,8 @@ fn poll_reminders(app: &tauri::AppHandle) {
     let Ok(mut runtime) = state.lock() else {
         return;
     };
-    let Ok(schedule) = runtime.settings.schedule() else {
+    let now = clock();
+    let Ok(schedule) = runtime.schedule_at(now) else {
         return;
     };
     let Runtime {
@@ -425,7 +454,6 @@ fn poll_reminders(app: &tauri::AppHandle) {
     } = &mut *runtime;
     let before = Daily::from(&*scheduler);
     let mut delivery_error = None;
-    let now = clock();
     scheduler.tick(&schedule, now, |due| {
         let scheduled = chrono::DateTime::from_timestamp(due, 0)
             .map(|t| t.with_timezone(&chrono::Local).format("%F %T").to_string())
@@ -518,6 +546,8 @@ pub fn run() {
                 sedentary: SedentaryTimer::default(),
                 settings: saved.settings,
                 countdown_visible: saved.countdown_visible,
+                countdown_position: saved.countdown_position,
+                temporary_work_date: saved.temporary_work_date,
                 path,
                 waiting_for_desktop: None,
                 warning,
@@ -526,8 +556,9 @@ pub fn run() {
                 Ok(enabled) => runtime.settings.autostart = enabled,
                 Err(error) => runtime.warning = Some(format!("无法读取自动启动状态：{error}")),
             }
-            let schedule = runtime.settings.schedule()?;
-            runtime.scheduler.tick(&schedule, clock(), |_| false);
+            let now = clock();
+            let schedule = runtime.schedule_at(now)?;
+            runtime.scheduler.tick(&schedule, now, |_| false);
             // The schedule is already loaded. A temporarily read-only config
             // directory should not stop the tray or today's reminders.
             if let Err(error) = runtime.persist() {
@@ -541,6 +572,7 @@ pub fn run() {
                 format_args!("程序启动，下班时间 {}", runtime.settings.start_time),
             );
             let countdown_visible = runtime.countdown_visible;
+            let placement = runtime.countdown_position.clone();
             app.manage(Mutex::new(runtime));
             app.manage(Mutex::new(ReminderLifetime::default()));
 
@@ -581,7 +613,7 @@ pub fn run() {
             .build()?;
             // Windows can clamp very small windows during creation. Resize once the HWND exists.
             countdown.set_size(tauri::LogicalSize::new(COUNTDOWN_WIDTH, COUNTDOWN_HEIGHT))?;
-            place_countdown(&countdown)?;
+            position::restore(&countdown, placement.as_ref())?;
             if countdown_visible {
                 countdown.show()?;
             }
@@ -601,7 +633,7 @@ pub fn run() {
             let menu = Menu::with_items(app, &[&open, &toggle, &test, &pause, &resume, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().expect("bundled icon").clone())
-                .tooltip("下班啦 · 工作有时，生活也是")
+                .tooltip("OFFWORK")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -642,6 +674,7 @@ pub fn run() {
             }
             let handle = app.handle().clone();
             std::thread::spawn(move || {
+                let mut last_display_check = Instant::now();
                 loop {
                     let next = handle
                         .state::<AppState>()
@@ -653,10 +686,19 @@ pub fn run() {
                         .unwrap_or_default();
                     std::thread::sleep(poll_delay(wall_time, next));
                     let app = handle.clone();
+                    let check_display = last_display_check.elapsed() >= Duration::from_secs(10);
+                    if check_display {
+                        last_display_check = Instant::now();
+                    }
                     let (done, finished) = std::sync::mpsc::channel();
                     if handle
                         .run_on_main_thread(move || {
                             poll_reminders(&app);
+                            if check_display
+                                && let Some(window) = app.get_webview_window("countdown")
+                            {
+                                let _ = position::recover_offscreen(&window);
+                            }
                             let _ = done.send(());
                         })
                         .is_err()
@@ -749,6 +791,48 @@ mod tests {
     }
 
     #[test]
+    fn temporary_day_reloads_and_only_affects_its_local_date() {
+        use chrono::{Datelike, NaiveDate};
+        let chosen: NaiveDate = "2027-05-03".parse().unwrap();
+        let settings = Settings {
+            follow_holiday_calendar: true,
+            ..Settings::default()
+        };
+        let mut runtime = Runtime {
+            settings,
+            scheduler: Scheduler::default(),
+            sedentary: SedentaryTimer::default(),
+            countdown_visible: true,
+            countdown_position: None,
+            temporary_work_date: Some(chosen),
+            waiting_for_desktop: None,
+            warning: None,
+            path: std::env::temp_dir().join(format!("offwork-day-{}.json", std::process::id())),
+        };
+        runtime.persist().unwrap();
+        let (saved, _) = storage::load_settings(&runtime.path).unwrap();
+        std::fs::remove_file(&runtime.path).unwrap();
+        runtime.temporary_work_date = saved.temporary_work_date;
+        runtime.settings = saved.settings;
+        for (date, workday) in [
+            ("2027-05-03", true),
+            ("2027-05-04", false),
+            ("2027-05-08", true),
+        ] {
+            let date: NaiveDate = date.parse().unwrap();
+            let weekday = date.weekday().num_days_from_monday() as usize;
+            let now = scheduler::Clock {
+                date: date.num_days_from_ce(),
+                weekday,
+                second: 0,
+                timestamp: 0,
+                offset: 0,
+            };
+            assert_eq!(runtime.schedule_at(now).unwrap().days[weekday], workday);
+        }
+    }
+
+    #[test]
     fn last_reminder_of_the_day_finishes_the_schedule() {
         let mut runtime = Runtime {
             settings: Settings {
@@ -761,6 +845,8 @@ mod tests {
             scheduler: Scheduler::default(),
             sedentary: SedentaryTimer::default(),
             countdown_visible: true,
+            countdown_position: None,
+            temporary_work_date: None,
             waiting_for_desktop: None,
             warning: None,
             path: PathBuf::new(),

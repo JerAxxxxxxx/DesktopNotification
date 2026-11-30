@@ -166,6 +166,11 @@ button svg {
   letter-spacing: 1px;
   margin: 3px 0;
 }
+.today-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+.today-actions button { color: #fff; background: #ffffff20; border: 1px solid #ffffff42; border-radius: 6px; padding: 3px 7px; }
+.calendar-rule { margin: 10px 0 5px; }
+.more-settings summary { cursor: pointer; padding: 5px 0; font-weight: 600; color: #695578; }
+.more-settings[open] summary { margin-bottom: 8px; }
 .hero-art {
   position: absolute;
   inset: 0;
@@ -253,7 +258,8 @@ button svg {
   margin-top: 10px;
 }
 label,
-legend {
+legend,
+.calendar-rule {
   font-size: 12px;
   font-weight: 550;
 }

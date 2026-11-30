@@ -4,6 +4,7 @@ export interface Settings {
   intervalMinutes: number;
   sedentaryMinutes: number;
   days: boolean[];
+  followHolidayCalendar: boolean;
   message: string;
   sound: boolean;
   autostart: boolean;
@@ -11,6 +12,7 @@ export interface Settings {
 export interface Snapshot {
   settings: Settings;
   countdownVisible: boolean;
+  temporaryWorkDate: string | null;
   paused: boolean;
   phase: "scheduled" | "paused" | "dayOff" | "finished" | "due";
   nextAt: number | null;

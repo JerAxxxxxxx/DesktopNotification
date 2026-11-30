@@ -8,8 +8,9 @@ import Icon from "./AppIcon.vue";
 
 const now = ref(Date.now());
 const settings = ref<Settings>();
+const temporaryWorkDate = ref<string | null>(null);
 const failed = ref(false);
-const clock = computed(() => settings.value && getWorkCountdown(settings.value, now.value));
+const clock = computed(() => settings.value && getWorkCountdown(settings.value, now.value, temporaryWorkDate.value));
 const caption = computed(() => failed.value ? "悬浮窗操作失败" :
   clock.value?.state === "overtime" ? "已加班" :
     clock.value?.state === "soon" ? "快下班了" :
@@ -24,7 +25,9 @@ let previousClickWasClean = false;
 async function refresh() {
   now.value = Date.now();
   try {
-    settings.value = (await invoke<Snapshot>("get_snapshot")).settings;
+    const snapshot = await invoke<Snapshot>("get_snapshot");
+    settings.value = snapshot.settings;
+    temporaryWorkDate.value = snapshot.temporaryWorkDate;
     failed.value = false;
   } catch {
     failed.value = true;
@@ -61,6 +64,11 @@ function moveDrag(event: PointerEvent) {
 function finishDrag(event: PointerEvent) {
   if (grip?.id !== event.pointerId) return;
   if (event.type === "pointerup") moveDrag(event);
+  if (dragged) {
+    if (dragFrame !== undefined) cancelAnimationFrame(dragFrame);
+    dragFrame = undefined;
+    void invoke("move_countdown", { x: grip.x, y: grip.y, finished: true }).catch(() => { failed.value = true; });
+  }
   grip = undefined;
 }
 

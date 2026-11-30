@@ -85,18 +85,18 @@ mod tests {
         let (new, warning) = load_settings(&path).unwrap();
         assert!(warning.is_none());
         assert_eq!(new.settings.start_time, "18:30");
-        assert_eq!(new.settings.end_time, "23:59");
+        assert_eq!(new.settings.end_time, "23:00");
         assert_eq!(new.settings.sedentary_minutes, 45);
 
         save(
             &path,
-            r#"{"settings":{"startTime":"18:00","endTime":"21:00","sedentaryMinutes":0}}"#,
+            r#"{"settings":{"startTime":"18:00","endTime":"23:59","sedentaryMinutes":0}}"#,
         )
         .unwrap();
         let (old, warning) = load_settings(&path).unwrap();
         assert!(warning.is_none());
         assert_eq!(old.settings.start_time, "18:00");
-        assert_eq!(old.settings.end_time, "21:00");
+        assert_eq!(old.settings.end_time, "23:59");
         assert_eq!(old.settings.sedentary_minutes, 0);
         fs::remove_file(&path).unwrap();
         fs::remove_dir(path.parent().unwrap()).unwrap();

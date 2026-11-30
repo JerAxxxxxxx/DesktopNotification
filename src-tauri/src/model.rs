@@ -12,6 +12,7 @@ pub struct Settings {
     #[serde(default)]
     pub sedentary_minutes: u16,
     pub days: [bool; 7],
+    pub follow_holiday_calendar: bool,
     pub message: String,
     pub sound: bool,
     pub autostart: bool,
@@ -21,9 +22,10 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             start_time: "18:30".into(),
-            end_time: "23:59".into(),
+            end_time: "23:00".into(),
             interval_minutes: 10,
             sedentary_minutes: 45,
+            follow_holiday_calendar: false,
             days: [true, true, true, true, true, false, false],
             message: "今天也辛苦了，收拾一下，准备下班吧。".into(),
             sound: true,
@@ -119,6 +121,8 @@ impl Daily {
 pub struct Saved {
     pub settings: Settings,
     pub daily: Daily,
+    pub temporary_work_date: Option<chrono::NaiveDate>,
+    pub countdown_position: Option<crate::position::Placement>,
     #[serde(rename = "countdownVisible")]
     pub countdown_visible: bool,
 }
@@ -128,6 +132,8 @@ impl Default for Saved {
         Self {
             settings: Settings::default(),
             daily: Daily::default(),
+            temporary_work_date: None,
+            countdown_position: None,
             countdown_visible: true,
         }
     }
@@ -147,6 +153,7 @@ pub fn clock() -> Clock {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub temporary_work_date: Option<chrono::NaiveDate>,
     pub settings: Settings,
     pub countdown_visible: bool,
     pub paused: bool,

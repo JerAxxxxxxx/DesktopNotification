@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { defineAsyncComponent, computed, onMounted, onUnmounted, ref } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import Icon from "./AppIcon.vue";
-import HolidayPanel from "./HolidayPanel.vue";
-import { getWorkCountdown } from "../countdown";
+
+import { version as appVersion } from "../../package.json";
+import { getWorkCountdown, localDateKey } from "../countdown";
 import { defaultSettings } from "../defaults";
 import type { Snapshot } from "../types";
 
+const HolidayPanel = defineAsyncComponent(() => import("./HolidayPanel.vue"));
 const connected = isTauri();
 const settings = ref(structuredClone(defaultSettings));
 const snapshot = ref<Snapshot | null>(null);
@@ -17,7 +19,7 @@ const readError = ref("");
 const toast = ref("");
 const now = ref(Date.now());
 const workClock = computed(() =>
-  getWorkCountdown(snapshot.value?.settings ?? defaultSettings, now.value),
+  getWorkCountdown(snapshot.value?.settings ?? defaultSettings, now.value, snapshot.value?.temporaryWorkDate),
 );
 const workClockLabel = computed(() =>
   workClock.value.state === "overtime" ? "已加班" :
@@ -48,14 +50,15 @@ const nextLabel = computed(() =>
       })
     : "— — : — —",
 );
-const countdown = computed(() => {
-  const next = snapshot.value?.nextAt;
-  if (!next) return snapshot.value?.phase === "finished" ? "今天没有后续提醒" : "安心享受自己的时间";
-  const minutes = Math.ceil((next * 1000 - now.value) / 60000);
-  if (minutes <= 0) return "到点了，准备告别今天的工作";
-  return minutes >= 60
-    ? `还有 ${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`
-    : `还有 ${minutes} 分钟`;
+const temporaryToday = computed(() => snapshot.value?.temporaryWorkDate === localDateKey(new Date(now.value)));
+const todayHeading = computed(() => workClock.value.state === "dayOff" ? "今天休息" :
+  (temporaryToday.value ? "今天临时上班 · " : "今天 ") + (snapshot.value?.settings.startTime ?? defaultSettings.startTime) + " 下班");
+const reminderSummary = computed(() => {
+  if (!snapshot.value) return "正在读取提醒安排";
+  if (snapshot.value.paused) return "今日下班提醒已暂停";
+  if (workClock.value.state === "dayOff") return "今天没有下班和久坐提醒";
+  if (snapshot.value.nextAt != null) return "下次下班提醒 " + nextLabel.value;
+  return phaseLabel.value;
 });
 const today = computed(() =>
   new Date(now.value).toLocaleDateString("zh-CN", {
@@ -106,13 +109,13 @@ async function save() {
     notify("设置已保存，新的提醒安排已生效");
   });
 }
-async function action(value: "pause" | "resume") {
+async function action(value: "pause" | "resume" | "work_today" | "cancel_work_today") {
   await run(async () => {
     snapshot.value = await invoke<Snapshot>("reminder_action", {
       action: value,
     });
     notify(
-      value === "pause" ? "今天不再提醒，明天自动恢复" : "今日提醒已恢复",
+      { pause: "今天不再提醒，明天自动恢复", resume: "今日提醒已恢复", work_today: "已开启今天的上班安排，次日自动恢复", cancel_work_today: "已取消临时上班" }[value],
     );
   });
 }
@@ -170,15 +173,22 @@ onUnmounted(() => {
 
     <section class="hero" :data-phase="workClock.state" aria-label="今日计时">
       <div class="hero-copy">
-        <span class="eyebrow"><Icon name="sun" :size="15" /> 给生活，留一点时间</span>
-        <h2>今日计时</h2>
+        <span class="eyebrow">今日安排</span>
+        <h2>{{ todayHeading }}</h2>
+        <div class="today-actions">
+          <span>{{ reminderSummary }}</span>
+          <button v-if="workClock.state === 'dayOff' || temporaryToday" :disabled="busy || !snapshot"
+            @click="action(temporaryToday ? 'cancel_work_today' : 'work_today')">{{ temporaryToday ? "取消临时上班" : "今天临时上班" }}</button>
+          <button v-if="workClock.state !== 'dayOff' && snapshot && snapshot.phase !== 'finished'" :disabled="busy"
+            @click="action(snapshot.paused ? 'resume' : 'pause')">{{ snapshot.paused ? "恢复今日提醒" : "今天不再提醒" }}</button>
+        </div>
       </div>
       <div class="hero-art" aria-hidden="true">
       </div>
       <div class="hero-clock">
         <span class="hero-clock-label"><span class="tiny-dot" />{{ workClockLabel }}</span>
         <p v-if="workClock.state !== 'dayOff'" class="hero-clock-value">{{ workClock.value }}</p>
-        <p v-else class="hero-clock-value day-off">今天休息</p>
+        <p v-else class="hero-clock-value day-off">休息中</p>
       </div>
     </section>
 
@@ -229,8 +239,18 @@ onUnmounted(() => {
             /><span>分钟</span>
           </div>
         </div>
+        <div class="calendar-rule toggle-row">
+          <span id="calendar-rule-title">跟随法定放假与调休</span>
+          <input
+            v-model="settings.followHolidayCalendar"
+            type="checkbox"
+            class="switch"
+            role="switch"
+            aria-labelledby="calendar-rule-title"
+          />
+        </div>
         <fieldset class="days-field">
-          <legend>哪些天提醒</legend>
+          <legend>{{ settings.followHolidayCalendar ? "日历未收录时，按以下星期提醒" : "哪些天提醒" }}</legend>
           <div class="day-buttons">
             <button
               v-for="(day, index) in weekdays"
@@ -246,6 +266,7 @@ onUnmounted(() => {
           </div>
         </fieldset>
         <div class="divider" />
+        <details class="more-settings"><summary>提醒文案、声音与自启动</summary>
         <label class="message-label" for="message"
           >提醒文案<span>{{ settings.message.length }} / 200</span></label
         ><textarea
@@ -280,6 +301,7 @@ onUnmounted(() => {
             />
           </div>
         </div>
+        </details>
         <div class="form-footer">
           <span :class="{ unsaved: dirty }"
             ><span class="tiny-dot" />{{
@@ -303,26 +325,7 @@ onUnmounted(() => {
             @click="toggleCountdown"
           >{{ snapshot?.countdownVisible ? '隐藏悬浮窗' : '显示悬浮窗' }}</button>
         </section>
-        <section class="status-card">
-          <div class="status-top">
-            <span class="eyebrow">下一次提醒</span
-            ><span class="status-pill" :class="{ muted: snapshot?.paused }"
-              ><span class="tiny-dot" />{{ phaseLabel }}</span
-            >
-          </div>
-          <div class="next-time">{{ nextLabel }}</div>
-          <p class="countdown">{{ countdown }}</p>
-          <div class="status-line" />
-          <button
-            class="pause-button"
-            :disabled="busy || !connected"
-            @click="action(snapshot?.paused ? 'resume' : 'pause')"
-          >
-            <Icon :name="snapshot?.paused ? 'play' : 'pause'" :size="16" />{{
-              snapshot?.paused ? "恢复今日提醒" : "今天不再提醒"
-            }}
-          </button>
-        </section>
+
         <section class="preview-card">
           <div class="section-heading">
             <h3>预览下班提醒</h3>
@@ -342,7 +345,7 @@ onUnmounted(() => {
     <footer class="page-footer">
       <span
         ><Icon name="info" :size="14" />关闭窗口后，提醒仍在托盘中运行。</span
-      ><span>下班啦 <span class="footer-dot">·</span> v0.5.2</span>
+      ><span>下班啦 <span class="footer-dot">·</span> v{{ appVersion }}</span>
     </footer>
     <Transition name="toast"
       ><div v-if="toast" class="toast-message" role="status">
