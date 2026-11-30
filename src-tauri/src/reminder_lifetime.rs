@@ -5,17 +5,30 @@ use std::time::{Duration, Instant};
 const VISIBLE_FOR: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum CardKind {
-    Offwork,
+    Offwork { overtime_minutes: u32 },
     Preview,
     Sedentary,
+}
+
+impl CardKind {
+    pub fn offwork(start_minute: u16, second_of_day: u32) -> Self {
+        Self::Offwork {
+            overtime_minutes: (second_of_day / 60).saturating_sub(u32::from(start_minute)),
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReminderCard {
     pub id: u32,
+    #[serde(flatten)]
     pub kind: CardKind,
     message: String,
     interval_minutes: u16,
@@ -41,7 +54,19 @@ impl ReminderLifetime {
                         "已经计时 {} 分钟了，起来走两步吧。",
                         settings.sedentary_minutes
                     ),
-                    _ => settings.message.clone(),
+                    CardKind::Preview
+                    | CardKind::Offwork {
+                        overtime_minutes: 0,
+                    } => settings.message.clone(),
+                    CardKind::Offwork { overtime_minutes } => {
+                        let hours = overtime_minutes / 60;
+                        let minutes = overtime_minutes % 60;
+                        match (hours, minutes) {
+                            (0, _) => format!("你已加班 {minutes} 分钟。"),
+                            (_, 0) => format!("你已加班 {hours} 小时。"),
+                            _ => format!("你已加班 {hours} 小时 {minutes} 分钟。"),
+                        }
+                    }
                 },
                 interval_minutes: settings.interval_minutes,
             },
@@ -55,10 +80,10 @@ impl ReminderLifetime {
 
     pub fn action<'a>(&self, id: u32, action: &'a str) -> Option<&'a str> {
         let card = self.card().filter(|card| card.id == id)?;
-        Some(if card.kind != CardKind::Offwork {
-            "dismiss"
-        } else {
+        Some(if matches!(card.kind, CardKind::Offwork { .. }) {
             action
+        } else {
+            "dismiss"
         })
     }
 
@@ -78,6 +103,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn offwork_copy_uses_full_minutes_since_the_configured_end_of_work() {
+        let settings = Settings {
+            message: "到点收工".into(),
+            ..Settings::default()
+        };
+        let start = 18 * 60 + 30;
+        let mut lifetime = ReminderLifetime::default();
+        for (elapsed, minutes, expected) in [
+            (0, 0, "到点收工"),
+            (59, 0, "到点收工"),
+            (60, 1, "你已加班 1 分钟。"),
+            (3600, 60, "你已加班 1 小时。"),
+            (4259, 70, "你已加班 1 小时 10 分钟。"),
+        ] {
+            let kind = CardKind::offwork(start, u32::from(start) * 60 + elapsed);
+            lifetime.show(Instant::now(), &settings, kind);
+            let card = lifetime.card().unwrap();
+            let payload = serde_json::to_value(card).unwrap();
+            assert_eq!(payload["kind"], "offwork");
+            assert_eq!(payload["overtimeMinutes"], minutes);
+            assert_eq!(card.message, expected);
+            assert_eq!(lifetime.action(card.id, "snooze"), Some("snooze"));
+        }
+    }
+
+    #[test]
     fn preview_and_stale_clicks_cannot_pause_or_snooze_real_reminders() {
         let mut lifetime = ReminderLifetime::default();
         let now = Instant::now();
@@ -86,7 +137,13 @@ mod tests {
         let preview = lifetime.card().unwrap().id;
         assert_eq!(lifetime.action(preview, "pause"), Some("dismiss"));
         assert_eq!(lifetime.action(preview, "snooze"), Some("dismiss"));
-        lifetime.show(now + Duration::from_secs(1), &settings, CardKind::Offwork);
+        lifetime.show(
+            now + Duration::from_secs(1),
+            &settings,
+            CardKind::Offwork {
+                overtime_minutes: 1,
+            },
+        );
         let real = lifetime.card().unwrap().id;
         assert_eq!(lifetime.action(preview, "pause"), None);
         assert_eq!(lifetime.action(real, "pause"), Some("pause"));
@@ -108,7 +165,13 @@ mod tests {
     fn closes_only_after_the_card_has_been_visible_for_fifteen_seconds() {
         let shown = Instant::now();
         let mut lifetime = ReminderLifetime::default();
-        let deadline = lifetime.show(shown, &Settings::default(), CardKind::Offwork);
+        let deadline = lifetime.show(
+            shown,
+            &Settings::default(),
+            CardKind::Offwork {
+                overtime_minutes: 0,
+            },
+        );
         assert!(!lifetime.should_hide(deadline, shown + Duration::from_millis(14_999)));
         assert!(lifetime.should_hide(deadline, shown + Duration::from_secs(15)));
     }
@@ -121,7 +184,9 @@ mod tests {
         let new = lifetime.show(
             shown + Duration::from_secs(10),
             &Settings::default(),
-            CardKind::Offwork,
+            CardKind::Offwork {
+                overtime_minutes: 0,
+            },
         );
         assert!(!lifetime.should_hide(old, new));
         assert!(lifetime.should_hide(new, new));

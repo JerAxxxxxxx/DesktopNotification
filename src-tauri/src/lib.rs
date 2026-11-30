@@ -184,7 +184,7 @@ fn show_reminder(
     let mut lifetime = state.lock().map_err(|e| e.to_string())?;
     if lifetime
         .card()
-        .is_some_and(|card| card.kind == CardKind::Offwork)
+        .is_some_and(|card| matches!(card.kind, CardKind::Offwork { .. }))
     {
         return Err("正式提醒正在显示，请稍后再预览".into());
     }
@@ -468,7 +468,7 @@ fn poll_reminders(app: &tauri::AppHandle) {
             }
             return false;
         }
-        let result = show_reminder(app, settings, CardKind::Offwork);
+        let result = show_reminder(app, settings, CardKind::offwork(schedule.start, now.second));
         if result.is_ok() {
             let gap = before
                 .last_clock

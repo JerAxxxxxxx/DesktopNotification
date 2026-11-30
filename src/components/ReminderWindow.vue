@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { defaultSettings } from "../defaults";
@@ -7,17 +7,28 @@ import Icon from "./AppIcon.vue";
 
 interface ReminderCard {
   id: number;
-  kind: "offwork" | "preview" | "sedentary";
   message: string;
   intervalMinutes: number;
 }
 
-const card = ref<ReminderCard | null>(null);
+type Card = ReminderCard & (
+  | { kind: "offwork"; overtimeMinutes: number }
+  | { kind: "preview" | "sedentary" }
+);
+const card = ref<Card | null>(null);
+const title = computed(() => {
+  switch (card.value?.kind) {
+    case "sedentary": return "起来活动一下";
+    case "preview": return "测试提醒";
+    case "offwork": return card.value.overtimeMinutes > 0 ? "加班提醒" : "下班时间到了";
+    default: return "提醒";
+  }
+});
 const busy = ref(false);
 const error = ref("");
 let unlisten: UnlistenFn | undefined;
 
-function display(value: ReminderCard) {
+function display(value: Card) {
   card.value = value;
   error.value = "";
 }
@@ -39,8 +50,8 @@ async function run(action: "pause" | "snooze" | "dismiss" | "settings") {
 onMounted(async () => {
   if (!isTauri()) return;
   try {
-    unlisten = await listen<ReminderCard>("reminder-shown", ({ payload }) => display(payload));
-    const initial = await invoke<ReminderCard | null>("get_reminder_card");
+    unlisten = await listen<Card>("reminder-shown", ({ payload }) => display(payload));
+    const initial = await invoke<Card | null>("get_reminder_card");
     if (initial && !card.value) display(initial);
   } catch (cause) {
     error.value = String(cause);
@@ -53,7 +64,7 @@ onUnmounted(() => unlisten?.());
 <template>
   <main class="reminder-shell">
     <div class="reminder-top">
-      <h1 class="reminder-title"><Icon name="sun" :size="19" /> {{ card?.kind === 'sedentary' ? '起来活动一下' : card?.kind === 'preview' ? '测试提醒' : '下班时间到了' }}</h1>
+      <h1 class="reminder-title"><Icon name="sun" :size="19" /> {{ title }}</h1>
       <button class="icon-button" aria-label="关闭本次提醒" @click="run('dismiss')">
         <Icon name="close" :size="18" />
       </button>
