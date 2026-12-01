@@ -7,7 +7,7 @@ import Icon from "./AppIcon.vue";
 import { version as appVersion } from "../../package.json";
 import { getWorkCountdown, localDateKey } from "../countdown";
 import { defaultSettings } from "../defaults";
-import type { Snapshot } from "../types";
+import type { CountdownAppearance, Snapshot } from "../types";
 
 const HolidayPanel = defineAsyncComponent(() => import("./HolidayPanel.vue"));
 const connected = isTauri();
@@ -131,6 +131,15 @@ async function toggleCountdown() {
     await invoke("set_countdown_visibility", { visible });
     await refresh();
     notify(visible ? "下班倒计时已显示，可拖动移动" : "倒计时已隐藏，可从托盘重新打开");
+  });
+}
+
+async function changeAppearance(patch: Partial<CountdownAppearance>) {
+  if (!snapshot.value) return;
+  await run(async () => {
+    snapshot.value = await invoke<Snapshot>("set_countdown_appearance", {
+      appearance: { ...snapshot.value!.countdownAppearance, ...patch },
+    });
   });
 }
 
@@ -318,6 +327,23 @@ onUnmounted(() => {
           <div class="section-heading">
             <h3>桌面悬浮窗</h3>
             <Icon name="clock" :size="19" />
+          </div>
+          <label class="widget-skin">
+            <span>皮肤</span>
+            <select
+              :value="snapshot?.countdownAppearance.skin ?? 'classic'"
+              :disabled="busy || !snapshot"
+              @change="changeAppearance({ skin: ($event.target as HTMLSelectElement).value as CountdownAppearance['skin'] })"
+            >
+              <option value="classic">极简时钟</option>
+              <option value="cat">趴趴猫</option>
+            </select>
+          </label>
+          <div v-if="snapshot?.countdownAppearance.skin === 'cat'" class="toggle-row widget-motion">
+            <label for="widget-motion">悬停与拖动动效</label>
+            <input id="widget-motion" class="switch" type="checkbox"
+              :checked="snapshot.countdownAppearance.motion" :disabled="busy"
+              @change="changeAppearance({ motion: ($event.target as HTMLInputElement).checked })" />
           </div>
           <button
             class="secondary full-width"

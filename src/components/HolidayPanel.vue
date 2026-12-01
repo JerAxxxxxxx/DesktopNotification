@@ -71,9 +71,10 @@ function dateRange(start: string, end: string) {
             <button v-for="cell in cells" :key="cell.date" :data-kind="cell.kind"
               :class="{ adjacent: !cell.date.startsWith(month) }" :aria-pressed="cell.date === selected"
               :aria-current="cell.date === today ? 'date' : undefined" :disabled="cell.kind === 'unknown'"
-              :aria-label="[cell.date, labels[cell.kind], cell.name, '农历' + cell.lunar.full, cell.lunar.solarTerm].filter(Boolean).join(' ')" @click="picked = cell.date">
+              :title="[...cell.lunar.festivals, cell.lunar.solarTerm].filter(Boolean).join(' · ') || undefined"
+              :aria-label="[cell.date, labels[cell.kind], cell.name, '农历' + cell.lunar.full, cell.lunar.solarTerm, ...cell.lunar.festivals].filter(Boolean).join(' ')" @click="picked = cell.date">
               <span class="solar-number">{{ Number(cell.date.slice(8)) }}</span>
-              <span class="lunar-day" :class="{ 'solar-term': cell.lunar.solarTerm }">{{ cell.lunar.solarTerm || cell.lunar.label }}</span>
+              <span class="lunar-day" :class="{ 'solar-term': cell.lunar.solarTerm || cell.lunar.festivals.length }">{{ cell.lunar.solarTerm || cell.lunar.festivals[0]?.split('（')[0] || cell.lunar.label }}</span>
               <small v-if="cell.date.startsWith(month) && (cell.kind === 'holiday' || cell.kind === 'makeup')">{{ cell.kind === 'holiday' ? '休' : '班' }}</small>
             </button>
           </div>
@@ -83,6 +84,7 @@ function dateRange(start: string, end: string) {
           <p class="selected-day"><b>{{ selected.slice(8) }}</b> {{ Number(month.slice(5)) }} 月 · {{ weekday.format(Date.parse(selected)) }}</p>
           <p class="lunar-full">农历 {{ active.lunar.full }}</p>
           <p v-if="active.lunar.solarTerm" class="term-detail">节气 · {{ active.lunar.solarTerm }}</p>
+          <p v-if="active.lunar.festivals.length" class="term-detail">节日 · {{ active.lunar.festivals.join("、") }}</p>
           <strong class="kind-label" :data-kind="active.kind">{{ labels[active.kind] }}</strong>
           <p v-if="active.kind === 'makeup'">{{ active.name }}调休补班</p>
           <p v-if="active.kind === 'holiday'">{{ active.name }}</p>
@@ -193,7 +195,7 @@ function dateRange(start: string, end: string) {
 [data-kind="makeup"] { --day-bg: #fff3e7; --day-ink: #925929; }
 .month-grid button { position: relative; height: 43px; flex-direction: column; line-height: 1.1; border-radius: 6px; gap: 2px; padding: 0; font-variant-numeric: tabular-nums; }
 .month-grid small { position: absolute; top: 4px; right: 3px; font-size: 10px; }
-.lunar-day { font-size: 11px; opacity: .85; }
+.lunar-day { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; opacity: .85; }
 .solar-term { opacity: 1; font-weight: 650; }
 .month-grid button:not(.adjacent) .solar-term, .term-detail { color: #32685b; }
 .term-detail { margin: 0 0 10px; font-size: 13px; font-weight: 600; }

@@ -8,6 +8,10 @@ pub struct SedentaryTimer {
 }
 
 impl SedentaryTimer {
+    pub fn snooze(&mut self, now: Clock) {
+        self.due_at = now.timestamp + 5 * 60;
+    }
+
     pub fn tick(
         &mut self,
         now: Clock,
@@ -52,6 +56,36 @@ mod tests {
             second,
             timestamp: i64::from(second),
             offset: 0,
+        }
+    }
+
+    #[test]
+    fn snooze_runs_from_click_then_returns_to_the_configured_interval() {
+        for locked in [false, true] {
+            let mut timer = SedentaryTimer::default();
+            let mut shown = Vec::new();
+            let schedule = Schedule::weekday_evening_fixture();
+            for second in (0..=5710).step_by(2) {
+                timer.tick(
+                    at(second),
+                    &schedule,
+                    45,
+                    || !(locked && second == 2800),
+                    || {
+                        shown.push(second);
+                        true
+                    },
+                );
+                if second == 2710 {
+                    timer.snooze(at(second));
+                }
+            }
+            let expected = if locked {
+                vec![2700, 5502]
+            } else {
+                vec![2700, 3010, 5710]
+            };
+            assert_eq!(shown, expected);
         }
     }
 

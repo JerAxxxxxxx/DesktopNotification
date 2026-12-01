@@ -33,7 +33,7 @@ function display(value: Card) {
   error.value = "";
 }
 
-async function run(action: "pause" | "snooze" | "dismiss" | "settings") {
+async function run(action: "pause" | "snooze" | "snoozeSedentary" | "dismiss" | "settings") {
   if (busy.value || !card.value) return;
   busy.value = true;
   error.value = "";
@@ -73,6 +73,7 @@ onUnmounted(() => unlisten?.());
     <p v-else class="reminder-message" tabindex="0">{{ card?.message ?? defaultSettings.message }}</p>
     <div v-if="card?.kind === 'sedentary'" class="reminder-buttons">
       <button class="primary" :disabled="busy" @click="run('dismiss')">知道了</button>
+      <button class="secondary" :disabled="busy" @click="run('snoozeSedentary')">5 分钟后</button>
     </div>
     <div v-else class="reminder-buttons">
       <button class="primary" :disabled="busy || !card" @click="run('pause')">

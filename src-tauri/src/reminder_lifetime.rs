@@ -50,10 +50,7 @@ impl ReminderLifetime {
                 id: self.sequence,
                 kind,
                 message: match kind {
-                    CardKind::Sedentary => format!(
-                        "已经计时 {} 分钟了，起来走两步吧。",
-                        settings.sedentary_minutes
-                    ),
+                    CardKind::Sedentary => "休息一下，起来走两步吧。".into(),
                     CardKind::Preview
                     | CardKind::Offwork {
                         overtime_minutes: 0,

@@ -548,6 +548,22 @@ textarea {
   margin: 3px 0 7px;
 }
 .widget-card .secondary { margin-top: 7px; background: #f3ecfa; }
+.widget-skin {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+.widget-skin select {
+  padding: 3px 5px;
+  border: 1px solid #dfdbe4;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+.widget-motion { margin-top: 5px; }
 .widget-card .secondary:hover:not(:disabled) { background: #ede1f8; }
 .full-width {
   width: 100%;

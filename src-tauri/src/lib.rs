@@ -7,7 +7,7 @@ mod sedentary;
 mod storage;
 mod work_calendar;
 
-use model::{Daily, Saved, Settings, Snapshot, clock};
+use model::{CountdownAppearance, CountdownSkin, Daily, Saved, Settings, Snapshot, clock};
 use reminder_lifetime::{CardKind, ReminderCard, ReminderLifetime};
 use scheduler::Scheduler;
 use sedentary::SedentaryTimer;
@@ -26,6 +26,7 @@ use tauri_plugin_autostart::ManagerExt;
 struct Runtime {
     settings: Settings,
     countdown_visible: bool,
+    countdown_appearance: CountdownAppearance,
     countdown_position: Option<position::Placement>,
     temporary_work_date: Option<chrono::NaiveDate>,
     scheduler: Scheduler,
@@ -43,6 +44,7 @@ impl Runtime {
             countdown_position: self.countdown_position.clone(),
             temporary_work_date: self.temporary_work_date,
             countdown_visible: self.countdown_visible,
+            countdown_appearance: self.countdown_appearance,
         };
         let data = serde_json::to_string_pretty(&saved).map_err(|e| e.to_string())?;
         storage::save(&self.path, &data).map_err(|e| format!("无法保存设置：{e}"))
@@ -76,6 +78,7 @@ impl Runtime {
             temporary_work_date: self.temporary_work_date,
             settings: self.settings.clone(),
             countdown_visible: self.countdown_visible,
+            countdown_appearance: self.countdown_appearance,
             paused: self.scheduler.paused,
             phase: phase.into(),
             next_at: self.scheduler.next,
@@ -89,8 +92,17 @@ type AppState = Mutex<Runtime>;
 
 const COUNTDOWN_WIDTH: f64 = 102.;
 const COUNTDOWN_HEIGHT: f64 = 27.;
+const CAT_COUNTDOWN_HEIGHT: f64 = 64.;
 const REMINDER_WIDTH: f64 = 320.;
 const REMINDER_HEIGHT: f64 = 164.;
+
+fn countdown_size(skin: CountdownSkin) -> tauri::LogicalSize<f64> {
+    let height = match skin {
+        CountdownSkin::Classic => COUNTDOWN_HEIGHT,
+        CountdownSkin::Cat => CAT_COUNTDOWN_HEIGHT,
+    };
+    tauri::LogicalSize::new(COUNTDOWN_WIDTH, height)
+}
 
 fn show_settings(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -143,6 +155,45 @@ fn set_countdown_visibility(app: tauri::AppHandle, visible: bool) -> Result<(), 
 }
 
 #[tauri::command]
+fn set_countdown_appearance(
+    app: tauri::AppHandle,
+    appearance: CountdownAppearance,
+    state: State<'_, AppState>,
+) -> Result<Snapshot, String> {
+    let mut runtime = state.lock().map_err(|e| e.to_string())?;
+    let previous = runtime.countdown_appearance;
+    let window = app
+        .get_webview_window("countdown")
+        .ok_or("无法找到倒计时悬浮窗")?;
+    let placement = position::capture(&window)
+        .map_err(|e| e.to_string())?
+        .or_else(|| runtime.countdown_position.clone());
+    let resize = |skin| {
+        let size = countdown_size(skin);
+        window.set_size(size)?;
+        position::restore(&window, placement.as_ref(), size)
+    };
+    if appearance.skin != previous.skin {
+        if let Err(error) = resize(appearance.skin) {
+            let _ = resize(previous.skin);
+            return Err(error.to_string());
+        }
+    }
+    runtime.countdown_appearance = appearance;
+    if let Err(error) = runtime.persist() {
+        runtime.countdown_appearance = previous;
+        if appearance.skin != previous.skin {
+            let _ = resize(previous.skin);
+        }
+        return Err(error);
+    }
+    let snapshot = runtime.snapshot();
+    drop(runtime);
+    app.emit("state-changed", ()).map_err(|e| e.to_string())?;
+    Ok(snapshot)
+}
+
+#[tauri::command]
 fn move_countdown(
     window: tauri::WebviewWindow,
     x: f64,
@@ -151,7 +202,7 @@ fn move_countdown(
 ) -> Result<(), String> {
     if window.label() != "countdown"
         || !(0. ..=COUNTDOWN_WIDTH).contains(&x)
-        || !(0. ..=COUNTDOWN_HEIGHT).contains(&y)
+        || !(0. ..=CAT_COUNTDOWN_HEIGHT).contains(&y)
     {
         return Err("无效的倒计时窗口拖动位置".into());
     }
@@ -385,6 +436,20 @@ fn get_reminder_card(
 #[tauri::command]
 fn card_action(app: tauri::AppHandle, id: u32, action: String) -> Result<(), String> {
     let state = app.state::<Mutex<ReminderLifetime>>();
+    if action == "snoozeSedentary" {
+        let runtime = app.state::<AppState>();
+        let mut runtime = runtime.lock().map_err(|e| e.to_string())?;
+        let current = state
+            .lock()
+            .map_err(|e| e.to_string())?
+            .card()
+            .is_some_and(|card| card.id == id && card.kind == CardKind::Sedentary);
+        if current {
+            runtime.sedentary.snooze(clock());
+            hide_reminder(&app);
+        }
+        return Ok(());
+    }
     let action = state.lock().map_err(|e| e.to_string())?.action(id, &action);
     match action {
         None => Ok(()),
@@ -531,6 +596,7 @@ pub fn run() {
             get_snapshot,
             save_settings,
             set_countdown_visibility,
+            set_countdown_appearance,
             move_countdown,
             reminder_action,
             test_reminder,
@@ -546,6 +612,7 @@ pub fn run() {
                 sedentary: SedentaryTimer::default(),
                 settings: saved.settings,
                 countdown_visible: saved.countdown_visible,
+                countdown_appearance: saved.countdown_appearance,
                 countdown_position: saved.countdown_position,
                 temporary_work_date: saved.temporary_work_date,
                 path,
@@ -572,6 +639,7 @@ pub fn run() {
                 format_args!("程序启动，下班时间 {}", runtime.settings.start_time),
             );
             let countdown_visible = runtime.countdown_visible;
+            let size = countdown_size(runtime.countdown_appearance.skin);
             let placement = runtime.countdown_position.clone();
             app.manage(Mutex::new(runtime));
             app.manage(Mutex::new(ReminderLifetime::default()));
@@ -599,7 +667,7 @@ pub fn run() {
                 WebviewUrl::App("index.html?view=countdown".into()),
             )
             .title("下班与加班计时")
-            .inner_size(COUNTDOWN_WIDTH, COUNTDOWN_HEIGHT)
+            .inner_size(size.width, size.height)
             .min_inner_size(COUNTDOWN_WIDTH, COUNTDOWN_HEIGHT)
             .shadow(false)
             .transparent(true)
@@ -612,8 +680,8 @@ pub fn run() {
             .visible(false)
             .build()?;
             // Windows can clamp very small windows during creation. Resize once the HWND exists.
-            countdown.set_size(tauri::LogicalSize::new(COUNTDOWN_WIDTH, COUNTDOWN_HEIGHT))?;
-            position::restore(&countdown, placement.as_ref())?;
+            countdown.set_size(size)?;
+            position::restore(&countdown, placement.as_ref(), size)?;
             if countdown_visible {
                 countdown.show()?;
             }
@@ -803,6 +871,7 @@ mod tests {
             scheduler: Scheduler::default(),
             sedentary: SedentaryTimer::default(),
             countdown_visible: true,
+            countdown_appearance: CountdownAppearance::default(),
             countdown_position: None,
             temporary_work_date: Some(chosen),
             waiting_for_desktop: None,
@@ -845,6 +914,7 @@ mod tests {
             scheduler: Scheduler::default(),
             sedentary: SedentaryTimer::default(),
             countdown_visible: true,
+            countdown_appearance: CountdownAppearance::default(),
             countdown_position: None,
             temporary_work_date: None,
             waiting_for_desktop: None,

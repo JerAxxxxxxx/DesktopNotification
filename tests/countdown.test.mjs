@@ -9,6 +9,19 @@ const settings = {
 const local = (day, hour, minute, second = 0, ms = 0) =>
   new Date(2026, 10, day, hour, minute, second, ms).getTime();
 
+test("悬停显示当天的下班时间，加班按完整分钟显示", async () => {
+  const { clockCaption } = await import("../src/countdown.ts");
+  const config = { ...settings, startTime: "18:30" };
+  const caption = (hour, minute, second = 0) =>
+    clockCaption(getWorkCountdown(config, local(18, hour, minute, second)), config.startTime);
+  assert.equal(caption(18, 29), "今天 18:30 下班");
+  assert.equal(caption(18, 30, 59), "已到下班时间 · 18:30");
+  assert.equal(caption(18, 40), "从 18:30 起计 · 已加班 10 分钟");
+  assert.equal(caption(19, 30), "从 18:30 起计 · 已加班 1 小时");
+  assert.equal(caption(19, 40, 59), "从 18:30 起计 · 已加班 1 小时 10 分钟");
+  assert.equal(clockCaption({ state: "dayOff" }, config.startTime), "今天休息");
+});
+
 test("floating clock keeps seconds visible before and after the overtime boundary", () => {
   const display = (hour, minute, second) =>
     compactClockText(getWorkCountdown(settings, local(18, hour, minute, second)));

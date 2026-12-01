@@ -9,9 +9,15 @@ export interface Settings {
   sound: boolean;
   autostart: boolean;
 }
+export interface CountdownAppearance {
+  skin: "classic" | "cat";
+  motion: boolean;
+}
+
 export interface Snapshot {
   settings: Settings;
   countdownVisible: boolean;
+  countdownAppearance: CountdownAppearance;
   temporaryWorkDate: string | null;
   paused: boolean;
   phase: "scheduled" | "paused" | "dayOff" | "finished" | "due";

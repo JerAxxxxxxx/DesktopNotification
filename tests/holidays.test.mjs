@@ -75,9 +75,9 @@ test("五月月历从周一排起，休、班和普通双休互斥", async () =>
 test("农历月初显示月份，春节切年并保留闰月", async () => {
   const { lunarDate } = await import("../src/almanac.ts");
   assert.equal(lunarDate("2027-02-05").full, "丙午年 腊月廿九");
-  assert.deepEqual(lunarDate("2027-02-06"), { label: "正月", full: "丁未年 正月初一", solarTerm: "" });
+  assert.deepEqual(lunarDate("2027-02-06"), { label: "正月", full: "丁未年 正月初一", solarTerm: "", festivals: [] });
   assert.equal(lunarDate("2027-02-07").label, "初二");
-  assert.deepEqual(lunarDate("2025-07-25"), { label: "闰六月", full: "乙巳年 闰六月初一", solarTerm: "" });
+  assert.deepEqual(lunarDate("2025-07-25"), { label: "闰六月", full: "乙巳年 闰六月初一", solarTerm: "", festivals: [] });
 });
 
 test("2027 年只有节气当天返回对应名称（香港天文台公农历对照表）", async () => {
@@ -102,4 +102,15 @@ test("黄历按所选公历日期返回当日宜忌", async () => {
   assert.ok(dailyAlmanac("2027-05-08").yi.includes("沐浴"));
   assert.deepEqual(dailyAlmanac("2027-05-08").ji, ["诸事不宜"]);
   assert.deepEqual(dailyAlmanac("2027-02-05").ji, ["无"]);
+});
+
+test("常见节日按公历或当月星期计算，普通日期留空", async () => {
+  const { lunarDate } = await import("../src/almanac.ts");
+  for (const [date, expected] of [
+    ["2026-12-24", ["平安夜"]], ["2026-12-25", ["圣诞节"]], ["2026-12-26", []],
+    ["2026-05-10", ["母亲节"]], ["2027-05-09", ["母亲节"]], ["2027-05-10", []],
+    ["2026-06-21", ["父亲节"]], ["2027-06-20", ["父亲节"]],
+    ["2027-11-25", ["感恩节（美国）"]], ["2027-02-14", ["情人节"]],
+  ]) assert.deepEqual(lunarDate(date).festivals, expected, date);
+  assert.equal(lunarDate("2026-06-21").solarTerm, "夏至");
 });

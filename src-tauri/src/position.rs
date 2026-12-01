@@ -1,4 +1,3 @@
-use crate::{COUNTDOWN_HEIGHT, COUNTDOWN_WIDTH};
 use serde::{Deserialize, Serialize};
 use tauri::{Monitor, PhysicalPosition, WebviewWindow};
 
@@ -12,12 +11,12 @@ pub struct Placement {
     y: f64,
 }
 
-fn extents(m: &Monitor) -> (f64, f64) {
+fn extents(m: &Monitor, size: tauri::LogicalSize<f64>) -> (f64, f64) {
     let area = m.work_area();
     let scale = m.scale_factor();
     (
-        (f64::from(area.size.width) / scale - COUNTDOWN_WIDTH).max(0.),
-        (f64::from(area.size.height) / scale - COUNTDOWN_HEIGHT).max(0.),
+        (f64::from(area.size.width) / scale - size.width).max(0.),
+        (f64::from(area.size.height) / scale - size.height).max(0.),
     )
 }
 fn anchor(offset: f64, extent: f64) -> (bool, f64) {
@@ -37,7 +36,7 @@ pub fn capture(w: &WebviewWindow) -> tauri::Result<Option<Placement>> {
     };
     let origin = m.work_area().position;
     let pos = w.outer_position()?;
-    let (width, height) = extents(&m);
+    let (width, height) = extents(&m, w.outer_size()?.to_logical(w.scale_factor()?));
     let (right, x) = anchor(f64::from(pos.x - origin.x) / m.scale_factor(), width);
     let (bottom, y) = anchor(f64::from(pos.y - origin.y) / m.scale_factor(), height);
     Ok(Some(Placement {
@@ -48,7 +47,11 @@ pub fn capture(w: &WebviewWindow) -> tauri::Result<Option<Placement>> {
         y,
     }))
 }
-pub fn restore(w: &WebviewWindow, saved: Option<&Placement>) -> tauri::Result<()> {
+pub fn restore(
+    w: &WebviewWindow,
+    saved: Option<&Placement>,
+    size: tauri::LogicalSize<f64>,
+) -> tauri::Result<()> {
     let monitors = w.available_monitors()?;
     let remembered = saved
         .and_then(|p| p.monitor.as_ref())
@@ -57,7 +60,7 @@ pub fn restore(w: &WebviewWindow, saved: Option<&Placement>) -> tauri::Result<()
     let Some(m) = remembered.or(primary.as_ref()).or(monitors.first()) else {
         return Ok(());
     };
-    let (width, height) = extents(m);
+    let (width, height) = extents(m, size);
     let (x, y) = saved.map_or(
         (offset(true, 20., width), offset(false, 20., height)),
         |p| (offset(p.right, p.x, width), offset(p.bottom, p.y, height)),
@@ -84,7 +87,7 @@ pub fn recover_offscreen(w: &WebviewWindow) -> tauri::Result<()> {
         (x..x + i64::from(a.size.width)).contains(&center.0)
             && (y..y + i64::from(a.size.height)).contains(&center.1)
     }) {
-        restore(w, None)?;
+        restore(w, None, size.to_logical(w.scale_factor()?))?;
     }
     Ok(())
 }

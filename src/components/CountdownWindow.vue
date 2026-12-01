@@ -2,19 +2,22 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { compactClockText, getWorkCountdown } from "../countdown";
-import type { Settings, Snapshot } from "../types";
+import { clockCaption, compactClockText, getWorkCountdown } from "../countdown";
+import type { CountdownAppearance, Settings, Snapshot } from "../types";
 import Icon from "./AppIcon.vue";
+import tabby from "../resting-tabby.png";
 
 const now = ref(Date.now());
 const settings = ref<Settings>();
+const appearance = ref<CountdownAppearance>();
 const temporaryWorkDate = ref<string | null>(null);
 const failed = ref(false);
 const clock = computed(() => settings.value && getWorkCountdown(settings.value, now.value, temporaryWorkDate.value));
-const caption = computed(() => failed.value ? "悬浮窗操作失败" :
-  clock.value?.state === "overtime" ? "已加班" :
-    clock.value?.state === "soon" ? "快下班了" :
-    clock.value?.state === "dayOff" ? "休息日" : "距离下班");
+const caption = computed(() => {
+  if (failed.value) return "悬浮窗操作失败";
+  if (!clock.value || !settings.value) return "读取中";
+  return clockCaption(clock.value, settings.value.startTime);
+});
 let ticker: ReturnType<typeof setInterval>;
 let unlisten: UnlistenFn | undefined;
 let dragFrame: number | undefined;
@@ -27,6 +30,7 @@ async function refresh() {
   try {
     const snapshot = await invoke<Snapshot>("get_snapshot");
     settings.value = snapshot.settings;
+    appearance.value = snapshot.countdownAppearance;
     temporaryWorkDate.value = snapshot.temporaryWorkDate;
     failed.value = false;
   } catch {
@@ -49,6 +53,8 @@ function beginDrag(event: PointerEvent) {
 
 function moveDrag(event: PointerEvent) {
   if (!grip || grip.id !== event.pointerId) return;
+  // Until the drag starts, screenX/Y still hold the original press position.
+  if (!dragged && Math.hypot(event.screenX - grip.screenX, event.screenY - grip.screenY) < 4) return;
   if (event.screenX === grip.screenX && event.screenY === grip.screenY) return;
   dragged = true;
   const { x, y } = grip;
@@ -116,6 +122,7 @@ onUnmounted(() => {
 <template>
   <main
     class="float-clock"
+    :class="{ 'float-cat-motion': appearance?.motion }"
     :data-phase="clock?.state"
     aria-label="下班和加班计时"
     @contextmenu.prevent
@@ -123,8 +130,8 @@ onUnmounted(() => {
     <div
       class="float-grip"
       tabindex="0"
-      :title="caption + ' · 双击打开设置'"
-      :aria-label="[caption, clock && clock.state !== 'dayOff' ? clock.value : '', '双击或按回车打开设置'].join(' ')"
+      :title="caption + ' · 双击打开主界面'"
+      :aria-label="[caption, clock && clock.state !== 'dayOff' ? clock.value : '', '双击或按回车打开主界面'].join(' ')"
       @click.left="clickGrip"
       @keydown.enter.prevent="openSettings"
       @pointerdown="beginDrag"
@@ -133,6 +140,7 @@ onUnmounted(() => {
       @pointercancel="finishDrag"
       @lostpointercapture="finishDrag"
     >
+      <img v-if="appearance?.skin === 'cat'" :src="tabby" class="float-cat" alt="" draggable="false" />
       <span class="float-line" aria-hidden="true"></span>
       <span v-if="failed" class="float-status">操作失败</span>
       <span v-else-if="clock" class="float-time">{{ compactClockText(clock) }}</span>
@@ -152,7 +160,9 @@ html.countdown-mode {
 }
 .float-clock {
   --indicator: #838e94;
-  height: 100vh;
+  position: absolute;
+  inset: auto 0 0;
+  height: 27px;
   display: flex;
   align-items: stretch;
   background: #f6f7f7;
@@ -175,6 +185,19 @@ html.countdown-mode {
   white-space: nowrap;
 }
 .float-grip:active { cursor: grabbing; }
+.float-cat {
+  position: absolute;
+  bottom: 22px;
+  left: 4px;
+  width: 92px;
+  height: auto;
+  transform-origin: center bottom;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .float-cat-motion .float-cat { transition: transform 170ms ease-out; }
+  .float-cat-motion .float-grip:hover .float-cat { transform: scaleY(1.025); }
+  .float-cat-motion .float-grip:active .float-cat { transform: scaleY(0.95); }
+}
 .float-line {
   width: 3px;
   height: 13px;

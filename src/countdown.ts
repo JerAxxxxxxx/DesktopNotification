@@ -10,6 +10,14 @@ export function compactClockText(clock: WorkCountdown): string {
   return clock.state === "overtime" ? "+" + clock.value : clock.value;
 }
 
+export function clockCaption(clock: WorkCountdown, startTime: string): string {
+  if (clock.state === "dayOff") return "今天休息";
+  if (clock.state !== "overtime") return `今天 ${startTime} 下班`;
+  const [hours, minutes] = clock.value.split(":").map(Number);
+  const duration = [hours && `${hours} 小时`, minutes && `${minutes} 分钟`].filter(Boolean).join(" ");
+  return duration ? `从 ${startTime} 起计 · 已加班 ${duration}` : `已到下班时间 · ${startTime}`;
+}
+
 export function localDateKey(date: Date) {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
 }

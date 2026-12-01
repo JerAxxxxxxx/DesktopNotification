@@ -116,6 +116,21 @@ impl Daily {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CountdownSkin {
+    #[default]
+    Classic,
+    Cat,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CountdownAppearance {
+    pub skin: CountdownSkin,
+    pub motion: bool,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
@@ -125,6 +140,7 @@ pub struct Saved {
     pub countdown_position: Option<crate::position::Placement>,
     #[serde(rename = "countdownVisible")]
     pub countdown_visible: bool,
+    pub countdown_appearance: CountdownAppearance,
 }
 
 impl Default for Saved {
@@ -135,6 +151,7 @@ impl Default for Saved {
             temporary_work_date: None,
             countdown_position: None,
             countdown_visible: true,
+            countdown_appearance: CountdownAppearance::default(),
         }
     }
 }
@@ -156,6 +173,7 @@ pub struct Snapshot {
     pub temporary_work_date: Option<chrono::NaiveDate>,
     pub settings: Settings,
     pub countdown_visible: bool,
+    pub countdown_appearance: CountdownAppearance,
     pub paused: bool,
     pub phase: String,
     pub next_at: Option<i64>,
@@ -171,16 +189,24 @@ mod tests {
     fn countdown_is_visible_for_old_settings_and_can_stay_hidden() {
         let old: Saved = serde_json::from_str(r#"{"settings":{"startTime":"17:30"}}"#).unwrap();
         assert!(old.countdown_visible);
+        assert_eq!(old.countdown_appearance.skin, CountdownSkin::Classic);
+        assert!(!old.countdown_appearance.motion);
         assert_eq!(old.settings.start_time, "17:30");
         assert_eq!(old.settings.sedentary_minutes, 0);
 
         let hidden = Saved {
             countdown_visible: false,
+            countdown_appearance: CountdownAppearance {
+                skin: CountdownSkin::Cat,
+                motion: true,
+            },
             ..old
         };
         let round_trip: Saved =
             serde_json::from_str(&serde_json::to_string(&hidden).unwrap()).unwrap();
         assert!(!round_trip.countdown_visible);
+        assert_eq!(round_trip.countdown_appearance.skin, CountdownSkin::Cat);
+        assert!(round_trip.countdown_appearance.motion);
     }
 
     #[test]
