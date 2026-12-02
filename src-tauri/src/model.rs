@@ -123,6 +123,8 @@ pub enum CountdownSkin {
     Classic,
     Cat,
     Dog,
+    Chick,
+    Dragon,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,16 +213,18 @@ mod tests {
     }
 
     #[test]
-    fn bernese_skin_survives_restarting_from_saved_settings() {
-        let saved: Saved = serde_json::from_value(serde_json::json!({
-            "countdown_appearance": { "skin": "dog", "motion": true }
-        }))
-        .unwrap();
-        let appearance = serde_json::to_value(saved.countdown_appearance).unwrap();
-        assert_eq!(
-            appearance,
-            serde_json::json!({ "skin": "dog", "motion": true })
-        );
+    fn pet_skins_survive_restarting_from_saved_settings() {
+        for skin in ["dog", "chick", "dragon"] {
+            let appearance = serde_json::json!({ "skin": skin, "motion": true });
+            let saved: Saved = serde_json::from_value(serde_json::json!({
+                "countdown_appearance": appearance
+            }))
+            .unwrap();
+            assert_eq!(
+                serde_json::to_value(saved.countdown_appearance).unwrap(),
+                appearance
+            );
+        }
     }
 
     #[test]

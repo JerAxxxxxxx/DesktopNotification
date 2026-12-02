@@ -3,6 +3,7 @@ import { defineAsyncComponent, computed, onMounted, onUnmounted, ref } from "vue
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import Icon from "./AppIcon.vue";
+import CountdownPreview from "./CountdownPreview.vue";
 
 import { version as appVersion } from "../../package.json";
 import { getWorkCountdown, localDateKey } from "../countdown";
@@ -338,14 +339,17 @@ onUnmounted(() => {
               <option value="classic">极简时钟</option>
               <option value="cat">趴趴猫</option>
               <option value="dog">伯恩山小狗</option>
+              <option value="chick">鸡哥</option>
+              <option value="dragon">星辰白龙</option>
             </select>
           </label>
           <div v-if="snapshot && snapshot.countdownAppearance.skin !== 'classic'" class="toggle-row widget-motion">
-            <label for="widget-motion">悬停与拖动动效</label>
+            <label for="widget-motion">悬浮窗动效</label>
             <input id="widget-motion" class="switch" type="checkbox"
               :checked="snapshot.countdownAppearance.motion" :disabled="busy"
               @change="changeAppearance({ motion: ($event.target as HTMLInputElement).checked })" />
           </div>
+          <CountdownPreview :skin="snapshot?.countdownAppearance.skin ?? 'classic'" />
           <button
             class="secondary full-width"
             :disabled="busy || !snapshot"

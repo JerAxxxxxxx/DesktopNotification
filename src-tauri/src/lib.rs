@@ -99,7 +99,9 @@ const REMINDER_HEIGHT: f64 = 164.;
 fn countdown_size(skin: CountdownSkin) -> tauri::LogicalSize<f64> {
     let height = match skin {
         CountdownSkin::Classic => COUNTDOWN_HEIGHT,
-        CountdownSkin::Cat | CountdownSkin::Dog => PET_COUNTDOWN_HEIGHT,
+        CountdownSkin::Cat | CountdownSkin::Dog | CountdownSkin::Chick | CountdownSkin::Dragon => {
+            PET_COUNTDOWN_HEIGHT
+        }
     };
     tauri::LogicalSize::new(COUNTDOWN_WIDTH, height)
 }

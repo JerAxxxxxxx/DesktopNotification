@@ -2471,7 +2471,7 @@ dependencies = [
 
 [[package]]
 name = "offwork"
-version = "0.6.8"
+version = "0.6.12"
 dependencies = [
  "chrono",
  "serde",

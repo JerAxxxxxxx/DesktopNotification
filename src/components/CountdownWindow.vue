@@ -1,33 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { clockCaption, compactClockText, getWorkCountdown } from "../countdown";
+import { clockCaption, crossedOffworkDate, getWorkCountdown } from "../countdown";
 import type { CountdownAppearance, Settings, Snapshot } from "../types";
 import Icon from "./AppIcon.vue";
-import catResting from "../resting-tabby.png";
-import catAlert from "../assets/countdown/cat-alert.png";
-import catSleeping from "../assets/countdown/cat-sleeping.png";
-import dogSitting from "../assets/countdown/dog-sitting.png";
-import dogStanding from "../assets/countdown/dog-standing.png";
-import dogSleeping from "../assets/countdown/dog-sleeping.png";
-
-const petPoses = {
-  cat: { counting: catResting, soon: catAlert, overtime: catSleeping, dayOff: catSleeping },
-  dog: { counting: dogSitting, soon: dogStanding, overtime: dogSleeping, dayOff: dogSleeping },
-};
+import CountdownFace from "./CountdownFace.vue";
 
 const now = ref(Date.now());
 const settings = ref<Settings>();
 const appearance = ref<CountdownAppearance>();
+const countdownVisible = ref(false);
 const temporaryWorkDate = ref<string | null>(null);
 const failed = ref(false);
+const celebration = ref(0);
+const celebratedDays = new Set<string>();
 const clock = computed(() => settings.value && getWorkCountdown(settings.value, now.value, temporaryWorkDate.value));
-const petImage = computed(() => {
-  const skin = appearance.value?.skin;
-  const phase = clock.value?.state;
-  return skin && skin !== "classic" && phase ? petPoses[skin][phase] : undefined;
-});
 const caption = computed(() => {
   if (failed.value) return "悬浮窗操作失败";
   if (!clock.value || !settings.value) return "读取中";
@@ -40,12 +28,28 @@ let grip: { id: number; x: number; y: number; screenX: number; screenY: number }
 let dragged = false;
 let previousClickWasClean = false;
 
+watch(now, (current, previous) => {
+  if (clock.value?.state !== "overtime") {
+    celebration.value = 0;
+    return;
+  }
+  if (!settings.value || !countdownVisible.value ||
+      !appearance.value?.motion || appearance.value.skin === "classic") return;
+  const date = crossedOffworkDate(previous, current, settings.value.startTime);
+  if (!date || celebratedDays.has(date) || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  celebratedDays.add(date);
+  celebration.value++;
+});
+
 async function refresh() {
   now.value = Date.now();
   try {
     const snapshot = await invoke<Snapshot>("get_snapshot");
     settings.value = snapshot.settings;
+    if (!snapshot.countdownVisible || !snapshot.countdownAppearance.motion ||
+        appearance.value?.skin !== snapshot.countdownAppearance.skin) celebration.value = 0;
     appearance.value = snapshot.countdownAppearance;
+    countdownVisible.value = snapshot.countdownVisible;
     temporaryWorkDate.value = snapshot.temporaryWorkDate;
     failed.value = false;
   } catch {
@@ -155,11 +159,8 @@ onUnmounted(() => {
       @pointercancel="finishDrag"
       @lostpointercapture="finishDrag"
     >
-      <img v-if="petImage" :src="petImage" class="float-pet" alt="" draggable="false" />
-      <span class="float-line" aria-hidden="true"></span>
-      <span v-if="failed" class="float-status">操作失败</span>
-      <span v-else-if="clock" class="float-time">{{ compactClockText(clock) }}</span>
-      <span v-else class="float-status">读取中</span>
+      <CountdownFace :clock="clock" :skin="appearance?.skin ?? 'classic'" :failed="failed"
+        :celebration="celebration" />
     </div>
     <button class="float-close" title="隐藏悬浮窗" aria-label="隐藏悬浮窗" @click="hide">
       <Icon name="close" :size="12" />
@@ -172,58 +173,6 @@ html.countdown-mode {
   background: transparent;
   color: #343e44;
   overflow: hidden;
-}
-.float-clock {
-  --indicator: #838e94;
-  position: absolute;
-  inset: auto 0 0;
-  height: 27px;
-  display: flex;
-  align-items: stretch;
-  background: #f6f7f7;
-  border: 1px solid #c6cbcc;
-  border-radius: 5px;
-  user-select: none;
-}
-.float-clock[data-phase="soon"] { --indicator: #438a78; }
-.float-clock[data-phase="overtime"] { --indicator: #b07147; }
-.float-grip {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding-left: 4px;
-  cursor: grab;
-  touch-action: none;
-  font-size: 13px;
-  line-height: 1;
-  white-space: nowrap;
-}
-.float-grip:active { cursor: grabbing; }
-.float-pet {
-  position: absolute;
-  bottom: 22px;
-  inset-inline: 0;
-  margin-inline: auto;
-  max-width: 92px;
-  max-height: 40px;
-  transform-origin: center bottom;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .float-pet-motion .float-pet { transition: transform 170ms ease-out; }
-  .float-pet-motion .float-grip:hover .float-pet { transform: scaleY(1.025); }
-  .float-pet-motion .float-grip:active .float-pet { transform: scaleY(0.95); }
-}
-.float-line {
-  width: 3px;
-  height: 13px;
-  border-radius: 2px;
-  background: var(--indicator);
-}
-.float-time {
-  font-family: Consolas, "Microsoft YaHei UI", monospace;
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
 }
 .float-close {
   flex: 0 0 16px;

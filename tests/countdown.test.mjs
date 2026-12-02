@@ -9,6 +9,16 @@ const settings = {
 const local = (day, hour, minute, second = 0, ms = 0) =>
   new Date(2026, 10, day, hour, minute, second, ms).getTime();
 
+test("只在实时跨过下班时间时触发到点彩蛋", async () => {
+  const { crossedOffworkDate } = await import("../src/countdown.ts");
+  assert.equal(crossedOffworkDate(local(18, 17, 59, 59), local(18, 18, 0, 0, 300), "18:00"), "2026-11-18");
+  assert.equal(crossedOffworkDate(local(18, 18, 0), local(18, 18, 0, 1), "18:00"), undefined);
+  assert.equal(crossedOffworkDate(local(18, 17, 59, 59), local(18, 18, 5), "18:00"), undefined);
+  assert.equal(crossedOffworkDate(local(18, 18, 0, 1), local(18, 17, 59, 59), "18:00"), undefined);
+  assert.equal(crossedOffworkDate(local(18, 23, 59, 59), local(19, 0, 0), "18:00"), undefined);
+  assert.equal(crossedOffworkDate(local(18, 23, 59, 59), local(19, 0, 0), "00:00"), "2026-11-19");
+});
+
 test("悬停显示当天的下班时间，加班按完整分钟显示", async () => {
   const { clockCaption } = await import("../src/countdown.ts");
   const config = { ...settings, startTime: "18:30" };
