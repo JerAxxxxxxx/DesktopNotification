@@ -5,7 +5,17 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { clockCaption, compactClockText, getWorkCountdown } from "../countdown";
 import type { CountdownAppearance, Settings, Snapshot } from "../types";
 import Icon from "./AppIcon.vue";
-import tabby from "../resting-tabby.png";
+import catResting from "../resting-tabby.png";
+import catAlert from "../assets/countdown/cat-alert.png";
+import catSleeping from "../assets/countdown/cat-sleeping.png";
+import dogSitting from "../assets/countdown/dog-sitting.png";
+import dogStanding from "../assets/countdown/dog-standing.png";
+import dogSleeping from "../assets/countdown/dog-sleeping.png";
+
+const petPoses = {
+  cat: { counting: catResting, soon: catAlert, overtime: catSleeping, dayOff: catSleeping },
+  dog: { counting: dogSitting, soon: dogStanding, overtime: dogSleeping, dayOff: dogSleeping },
+};
 
 const now = ref(Date.now());
 const settings = ref<Settings>();
@@ -13,6 +23,11 @@ const appearance = ref<CountdownAppearance>();
 const temporaryWorkDate = ref<string | null>(null);
 const failed = ref(false);
 const clock = computed(() => settings.value && getWorkCountdown(settings.value, now.value, temporaryWorkDate.value));
+const petImage = computed(() => {
+  const skin = appearance.value?.skin;
+  const phase = clock.value?.state;
+  return skin && skin !== "classic" && phase ? petPoses[skin][phase] : undefined;
+});
 const caption = computed(() => {
   if (failed.value) return "悬浮窗操作失败";
   if (!clock.value || !settings.value) return "读取中";
@@ -122,7 +137,7 @@ onUnmounted(() => {
 <template>
   <main
     class="float-clock"
-    :class="{ 'float-cat-motion': appearance?.motion }"
+    :class="{ 'float-pet-motion': appearance?.motion }"
     :data-phase="clock?.state"
     aria-label="下班和加班计时"
     @contextmenu.prevent
@@ -140,7 +155,7 @@ onUnmounted(() => {
       @pointercancel="finishDrag"
       @lostpointercapture="finishDrag"
     >
-      <img v-if="appearance?.skin === 'cat'" :src="tabby" class="float-cat" alt="" draggable="false" />
+      <img v-if="petImage" :src="petImage" class="float-pet" alt="" draggable="false" />
       <span class="float-line" aria-hidden="true"></span>
       <span v-if="failed" class="float-status">操作失败</span>
       <span v-else-if="clock" class="float-time">{{ compactClockText(clock) }}</span>
@@ -185,18 +200,19 @@ html.countdown-mode {
   white-space: nowrap;
 }
 .float-grip:active { cursor: grabbing; }
-.float-cat {
+.float-pet {
   position: absolute;
   bottom: 22px;
-  left: 4px;
-  width: 92px;
-  height: auto;
+  inset-inline: 0;
+  margin-inline: auto;
+  max-width: 92px;
+  max-height: 40px;
   transform-origin: center bottom;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .float-cat-motion .float-cat { transition: transform 170ms ease-out; }
-  .float-cat-motion .float-grip:hover .float-cat { transform: scaleY(1.025); }
-  .float-cat-motion .float-grip:active .float-cat { transform: scaleY(0.95); }
+  .float-pet-motion .float-pet { transition: transform 170ms ease-out; }
+  .float-pet-motion .float-grip:hover .float-pet { transform: scaleY(1.025); }
+  .float-pet-motion .float-grip:active .float-pet { transform: scaleY(0.95); }
 }
 .float-line {
   width: 3px;

@@ -92,14 +92,14 @@ type AppState = Mutex<Runtime>;
 
 const COUNTDOWN_WIDTH: f64 = 102.;
 const COUNTDOWN_HEIGHT: f64 = 27.;
-const CAT_COUNTDOWN_HEIGHT: f64 = 64.;
+const PET_COUNTDOWN_HEIGHT: f64 = 64.;
 const REMINDER_WIDTH: f64 = 320.;
 const REMINDER_HEIGHT: f64 = 164.;
 
 fn countdown_size(skin: CountdownSkin) -> tauri::LogicalSize<f64> {
     let height = match skin {
         CountdownSkin::Classic => COUNTDOWN_HEIGHT,
-        CountdownSkin::Cat => CAT_COUNTDOWN_HEIGHT,
+        CountdownSkin::Cat | CountdownSkin::Dog => PET_COUNTDOWN_HEIGHT,
     };
     tauri::LogicalSize::new(COUNTDOWN_WIDTH, height)
 }
@@ -173,7 +173,8 @@ fn set_countdown_appearance(
         window.set_size(size)?;
         position::restore(&window, placement.as_ref(), size)
     };
-    if appearance.skin != previous.skin {
+    let size_changed = countdown_size(appearance.skin) != countdown_size(previous.skin);
+    if size_changed {
         if let Err(error) = resize(appearance.skin) {
             let _ = resize(previous.skin);
             return Err(error.to_string());
@@ -182,7 +183,7 @@ fn set_countdown_appearance(
     runtime.countdown_appearance = appearance;
     if let Err(error) = runtime.persist() {
         runtime.countdown_appearance = previous;
-        if appearance.skin != previous.skin {
+        if size_changed {
             let _ = resize(previous.skin);
         }
         return Err(error);
@@ -202,7 +203,7 @@ fn move_countdown(
 ) -> Result<(), String> {
     if window.label() != "countdown"
         || !(0. ..=COUNTDOWN_WIDTH).contains(&x)
-        || !(0. ..=CAT_COUNTDOWN_HEIGHT).contains(&y)
+        || !(0. ..=PET_COUNTDOWN_HEIGHT).contains(&y)
     {
         return Err("无效的倒计时窗口拖动位置".into());
     }

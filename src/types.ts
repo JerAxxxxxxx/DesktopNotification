@@ -10,7 +10,7 @@ export interface Settings {
   autostart: boolean;
 }
 export interface CountdownAppearance {
-  skin: "classic" | "cat";
+  skin: "classic" | "cat" | "dog";
   motion: boolean;
 }
 

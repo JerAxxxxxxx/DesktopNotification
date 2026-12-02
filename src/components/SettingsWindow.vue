@@ -337,9 +337,10 @@ onUnmounted(() => {
             >
               <option value="classic">极简时钟</option>
               <option value="cat">趴趴猫</option>
+              <option value="dog">伯恩山小狗</option>
             </select>
           </label>
-          <div v-if="snapshot?.countdownAppearance.skin === 'cat'" class="toggle-row widget-motion">
+          <div v-if="snapshot && snapshot.countdownAppearance.skin !== 'classic'" class="toggle-row widget-motion">
             <label for="widget-motion">悬停与拖动动效</label>
             <input id="widget-motion" class="switch" type="checkbox"
               :checked="snapshot.countdownAppearance.motion" :disabled="busy"
