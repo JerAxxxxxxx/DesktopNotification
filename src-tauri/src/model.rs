@@ -173,6 +173,7 @@ pub fn clock() -> Clock {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub double_click_ms: u32,
     pub temporary_work_date: Option<chrono::NaiveDate>,
     pub settings: Settings,
     pub countdown_visible: bool,

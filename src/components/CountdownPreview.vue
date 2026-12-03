@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import type { CountdownAppearance } from "../types";
+import { chickMoves, type CountdownAppearance, type PetPlayback } from "../types";
 import type { WorkCountdown } from "../countdown";
 import CountdownFace from "./CountdownFace.vue";
 
@@ -13,16 +13,16 @@ const examples = {
 } as const satisfies Record<string, { label: string; clock: WorkCountdown }>;
 
 const phase = ref<keyof typeof examples>("counting");
-const celebration = ref(0);
+const playback = ref<PetPlayback>();
 
 function selectPhase(value: keyof typeof examples) {
   phase.value = value;
-  celebration.value = 0;
+  playback.value = undefined;
 }
 
 function previewCelebration() {
   phase.value = "overtime";
-  celebration.value++;
+  playback.value = { action: "celebrate" };
 }
 </script>
 
@@ -36,9 +36,13 @@ function previewCelebration() {
     <div class="widget-preview-stage">
       <div class="float-clock" :data-phase="phase">
         <div class="float-grip">
-          <CountdownFace :key="skin" :skin="skin" :clock="examples[phase].clock" :celebration="celebration" />
+          <CountdownFace :key="skin" :skin="skin" :clock="examples[phase].clock" :playback="playback" />
         </div>
       </div>
+    </div>
+    <div v-if="skin === 'chick'" class="preview-state-buttons chick-actions" role="group" aria-label="试播鸡哥动作">
+      <button v-for="move in chickMoves" :key="move.action" type="button"
+        @click="playback = { action: move.action }">{{ move.label }}</button>
     </div>
     <button v-if="skin !== 'classic'" class="text-button preview-celebration" type="button" @click="previewCelebration">
       试播下班彩蛋
@@ -63,6 +67,8 @@ function previewCelebration() {
   white-space: nowrap;
 }
 .preview-state-buttons [aria-pressed="true"] { background: #e9def6; color: #44306b; font-weight: 600; }
+.chick-actions { grid-template-columns: 1fr 1fr; }
+.chick-actions button:hover { background: #e9def6; }
 .widget-preview-stage {
   display: grid;
   place-items: end center;

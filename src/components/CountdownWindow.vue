@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { clockCaption, crossedOffworkDate, getWorkCountdown } from "../countdown";
-import type { CountdownAppearance, Settings, Snapshot } from "../types";
+import { chickMoves, type CountdownAppearance, type PetPlayback, type Settings, type Snapshot } from "../types";
 import Icon from "./AppIcon.vue";
 import CountdownFace from "./CountdownFace.vue";
 
@@ -13,7 +13,10 @@ const appearance = ref<CountdownAppearance>();
 const countdownVisible = ref(false);
 const temporaryWorkDate = ref<string | null>(null);
 const failed = ref(false);
-const celebration = ref(0);
+const playback = ref<PetPlayback>();
+const nextMove = ref(0);
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const chickInteractive = computed(() => appearance.value?.skin === "chick" && appearance.value.motion);
 const celebratedDays = new Set<string>();
 const clock = computed(() => settings.value && getWorkCountdown(settings.value, now.value, temporaryWorkDate.value));
 const caption = computed(() => {
@@ -27,18 +30,26 @@ let dragFrame: number | undefined;
 let grip: { id: number; x: number; y: number; screenX: number; screenY: number } | undefined;
 let dragged = false;
 let previousClickWasClean = false;
+let doubleClickMs = 500;
+let pendingMove: ReturnType<typeof setTimeout> | undefined;
+
+function cancelPendingMove() {
+  clearTimeout(pendingMove);
+  pendingMove = undefined;
+}
 
 watch(now, (current, previous) => {
   if (clock.value?.state !== "overtime") {
-    celebration.value = 0;
+    if (playback.value?.action === "celebrate") playback.value = undefined;
     return;
   }
   if (!settings.value || !countdownVisible.value ||
       !appearance.value?.motion || appearance.value.skin === "classic") return;
   const date = crossedOffworkDate(previous, current, settings.value.startTime);
-  if (!date || celebratedDays.has(date) || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!date || celebratedDays.has(date) || reducedMotion.matches) return;
   celebratedDays.add(date);
-  celebration.value++;
+  cancelPendingMove();
+  playback.value = { action: "celebrate" };
 });
 
 async function refresh() {
@@ -46,8 +57,13 @@ async function refresh() {
   try {
     const snapshot = await invoke<Snapshot>("get_snapshot");
     settings.value = snapshot.settings;
-    if (!snapshot.countdownVisible || !snapshot.countdownAppearance.motion ||
-        appearance.value?.skin !== snapshot.countdownAppearance.skin) celebration.value = 0;
+    doubleClickMs = snapshot.doubleClickMs;
+    const skinChanged = appearance.value?.skin !== snapshot.countdownAppearance.skin;
+    if (skinChanged) nextMove.value = 0;
+    if (!snapshot.countdownVisible || !snapshot.countdownAppearance.motion || skinChanged) {
+      cancelPendingMove();
+      playback.value = undefined;
+    }
     appearance.value = snapshot.countdownAppearance;
     countdownVisible.value = snapshot.countdownVisible;
     temporaryWorkDate.value = snapshot.temporaryWorkDate;
@@ -97,9 +113,25 @@ function finishDrag(event: PointerEvent) {
   grip = undefined;
 }
 
+function playNextMove() {
+  cancelPendingMove();
+  if (reducedMotion.matches) return;
+  playback.value = { action: chickMoves[nextMove.value].action };
+  nextMove.value = (nextMove.value + 1) % chickMoves.length;
+}
+
 function clickGrip(event: MouseEvent) {
   const cleanClick = !dragged;
-  if (event.detail === 2 && previousClickWasClean && cleanClick) void openSettings();
+  const gripElement = event.currentTarget as HTMLElement;
+  if (event.detail === 2 && previousClickWasClean && cleanClick) {
+    cancelPendingMove();
+    void openSettings();
+  } else if (cleanClick && chickInteractive.value && countdownVisible.value && !reducedMotion.matches &&
+             !gripElement.querySelector(".float-celebration")) {
+    // Separate clicks on different parts of the widget can arrive inside the double-click interval.
+    if (pendingMove !== undefined) playNextMove();
+    pendingMove = setTimeout(playNextMove, doubleClickMs);
+  }
   previousClickWasClean = cleanClick;
 }
 
@@ -113,6 +145,7 @@ async function openSettings() {
 }
 
 async function hide() {
+  cancelPendingMove();
   try {
     await invoke("set_countdown_visibility", { visible: false });
   } catch {
@@ -132,6 +165,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  cancelPendingMove();
   clearInterval(ticker);
   if (dragFrame !== undefined) cancelAnimationFrame(dragFrame);
   unlisten?.();
@@ -149,9 +183,10 @@ onUnmounted(() => {
     <div
       class="float-grip"
       tabindex="0"
-      :title="caption + ' · 双击打开主界面'"
+      :title="caption + (chickInteractive && !reducedMotion.matches ? ' · 单击播放' + chickMoves[nextMove].label : '') + ' · 双击打开主界面'"
       :aria-label="[caption, clock && clock.state !== 'dayOff' ? clock.value : '', '双击或按回车打开主界面'].join(' ')"
       @click.left="clickGrip"
+      @mousedown.left="$event.detail === 2 && cancelPendingMove()"
       @keydown.enter.prevent="openSettings"
       @pointerdown="beginDrag"
       @pointermove="moveDrag"
@@ -160,7 +195,7 @@ onUnmounted(() => {
       @lostpointercapture="finishDrag"
     >
       <CountdownFace :clock="clock" :skin="appearance?.skin ?? 'classic'" :failed="failed"
-        :celebration="celebration" />
+        :playback="playback" />
     </div>
     <button class="float-close" title="隐藏悬浮窗" aria-label="隐藏悬浮窗" @click="hide">
       <Icon name="close" :size="12" />

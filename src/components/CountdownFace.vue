@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
 import { compactClockText, type WorkCountdown } from "../countdown";
-import type { CountdownAppearance } from "../types";
+import type { CountdownAppearance, PetPlayback } from "../types";
 import CountdownCelebration from "./CountdownCelebration.vue";
+import ChickMove from "./ChickMove.vue";
+import moves from "../assets/countdown/chick-moves.png";
+import encore from "../assets/countdown/chick-encore.png";
 import catResting from "../resting-tabby.png";
 import catAlert from "../assets/countdown/cat-alert.png";
 import catSleeping from "../assets/countdown/cat-sleeping.png";
@@ -28,28 +31,38 @@ const props = defineProps<{
   clock?: WorkCountdown;
   skin: Skin;
   failed?: boolean;
-  celebration?: number;
+  playback?: PetPlayback;
 }>();
 
 const petImage = computed(() => {
   return props.skin !== "classic" && props.clock ? petPoses[props.skin][props.clock.state] : undefined;
 });
-const celebrationDuration = 1200;
-const playing = ref(false);
+const durations = { celebrate: 1200, dribble: 2400, dance: 2600, rap: 2800, spin: 2700 };
+const playing = ref<keyof typeof durations>();
+const playId = ref(0);
 let stopTimer: ReturnType<typeof setTimeout> | undefined;
 
-watch(() => props.celebration, (request) => {
+watch(() => props.playback, (request) => {
   clearTimeout(stopTimer);
-  playing.value = Boolean(request);
-  if (playing.value) stopTimer = setTimeout(() => { playing.value = false; }, celebrationDuration);
+  playing.value = request?.action;
+  if (request) {
+    playId.value++;
+    stopTimer = setTimeout(() => { playing.value = undefined; }, durations[request.action]);
+  }
 });
 
 onUnmounted(() => clearTimeout(stopTimer));
 </script>
 
 <template>
-  <span v-if="playing && clock?.state === 'overtime' && skin !== 'classic'"
-    :key="celebration" class="float-celebration" :style="{ '--celebration-duration': celebrationDuration + 'ms' }">
+  <template v-if="skin === 'chick'">
+    <img :src="moves" hidden alt="" />
+    <img :src="encore" hidden alt="" />
+  </template>
+  <ChickMove v-if="skin === 'chick' && playing && playing !== 'celebrate'"
+    :key="playId" :action="playing" :duration="durations[playing]" />
+  <span v-else-if="playing === 'celebrate' && clock?.state === 'overtime' && skin !== 'classic'"
+    :key="'celebrate' + playId" class="float-celebration" :style="{ '--celebration-duration': durations.celebrate + 'ms' }">
     <CountdownCelebration :skin="skin" />
   </span>
   <img v-else-if="petImage" :src="petImage" class="float-pet" alt="" draggable="false" />

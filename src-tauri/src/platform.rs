@@ -34,6 +34,21 @@ pub fn desktop_available() -> bool {
     true
 }
 
+pub fn double_click_ms() -> u32 {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetDoubleClickTime() -> u32;
+        }
+        unsafe { GetDoubleClickTime() }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        500
+    }
+}
+
 pub fn play_sound() {
     #[cfg(target_os = "windows")]
     {

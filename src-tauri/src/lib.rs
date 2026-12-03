@@ -75,6 +75,7 @@ impl Runtime {
             "scheduled"
         };
         Snapshot {
+            double_click_ms: platform::double_click_ms(),
             temporary_work_date: self.temporary_work_date,
             settings: self.settings.clone(),
             countdown_visible: self.countdown_visible,

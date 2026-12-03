@@ -15,6 +15,7 @@ export interface CountdownAppearance {
 }
 
 export interface Snapshot {
+  doubleClickMs: number;
   settings: Settings;
   countdownVisible: boolean;
   countdownAppearance: CountdownAppearance;
@@ -25,3 +26,12 @@ export interface Snapshot {
   warning: string | null;
   configPath: string;
 }
+
+export const chickMoves = [
+  { action: "dribble", label: "胯下运球" },
+  { action: "dance", label: "背带裤舞" },
+  { action: "rap", label: "唱跳 Rap" },
+  { action: "spin", label: "指尖转球" },
+] as const;
+export type ChickAction = typeof chickMoves[number]["action"];
+export type PetPlayback = { action: "celebrate" | ChickAction };
