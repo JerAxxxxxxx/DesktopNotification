@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, computed, onMounted, onUnmounted, ref } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import Icon from "./AppIcon.vue";
 import CountdownPreview from "./CountdownPreview.vue";
 
@@ -132,6 +132,16 @@ async function toggleCountdown() {
     await invoke("set_countdown_visibility", { visible });
     await refresh();
     notify(visible ? "下班倒计时已显示，可拖动移动" : "倒计时已隐藏，可从托盘重新打开");
+  });
+}
+
+async function startChallenge() {
+  await run(async () => {
+    if (!snapshot.value?.countdownVisible) {
+      await invoke("set_countdown_visibility", { visible: true });
+    }
+    await emit("start-chick-challenge");
+    notify("在桌面悬浮窗投篮，点球场右上角 × 退出");
   });
 }
 
@@ -349,7 +359,8 @@ onUnmounted(() => {
               :checked="snapshot.countdownAppearance.motion" :disabled="busy"
               @change="changeAppearance({ motion: ($event.target as HTMLInputElement).checked })" />
           </div>
-          <CountdownPreview :skin="snapshot?.countdownAppearance.skin ?? 'classic'" />
+          <CountdownPreview :skin="snapshot?.countdownAppearance.skin ?? 'classic'"
+            :busy="busy" :visible="!!snapshot?.countdownVisible" @challenge="startChallenge" />
           <button
             class="secondary full-width"
             :disabled="busy || !snapshot"

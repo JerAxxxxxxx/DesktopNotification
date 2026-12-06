@@ -94,15 +94,15 @@ type AppState = Mutex<Runtime>;
 const COUNTDOWN_WIDTH: f64 = 102.;
 const COUNTDOWN_HEIGHT: f64 = 27.;
 const PET_COUNTDOWN_HEIGHT: f64 = 64.;
+const CHICK_COUNTDOWN_HEIGHT: f64 = 82.;
 const REMINDER_WIDTH: f64 = 320.;
 const REMINDER_HEIGHT: f64 = 164.;
 
 fn countdown_size(skin: CountdownSkin) -> tauri::LogicalSize<f64> {
     let height = match skin {
         CountdownSkin::Classic => COUNTDOWN_HEIGHT,
-        CountdownSkin::Cat | CountdownSkin::Dog | CountdownSkin::Chick | CountdownSkin::Dragon => {
-            PET_COUNTDOWN_HEIGHT
-        }
+        CountdownSkin::Chick => CHICK_COUNTDOWN_HEIGHT,
+        CountdownSkin::Cat | CountdownSkin::Dog | CountdownSkin::Dragon => PET_COUNTDOWN_HEIGHT,
     };
     tauri::LogicalSize::new(COUNTDOWN_WIDTH, height)
 }
@@ -206,7 +206,7 @@ fn move_countdown(
 ) -> Result<(), String> {
     if window.label() != "countdown"
         || !(0. ..=COUNTDOWN_WIDTH).contains(&x)
-        || !(0. ..=PET_COUNTDOWN_HEIGHT).contains(&y)
+        || !(0. ..=CHICK_COUNTDOWN_HEIGHT).contains(&y)
     {
         return Err("无效的倒计时窗口拖动位置".into());
     }

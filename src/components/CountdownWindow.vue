@@ -6,6 +6,7 @@ import { clockCaption, crossedOffworkDate, getWorkCountdown } from "../countdown
 import { chickMoves, type CountdownAppearance, type PetPlayback, type Settings, type Snapshot } from "../types";
 import Icon from "./AppIcon.vue";
 import CountdownFace from "./CountdownFace.vue";
+import ChickCourt from "./ChickCourt.vue";
 
 const now = ref(Date.now());
 const settings = ref<Settings>();
@@ -16,7 +17,8 @@ const failed = ref(false);
 const playback = ref<PetPlayback>();
 const nextMove = ref(0);
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-const chickInteractive = computed(() => appearance.value?.skin === "chick" && appearance.value.motion);
+const challenge = ref(false);
+const chickInteractive = computed(() => !challenge.value && appearance.value?.skin === "chick" && appearance.value.motion);
 const celebratedDays = new Set<string>();
 const clock = computed(() => settings.value && getWorkCountdown(settings.value, now.value, temporaryWorkDate.value));
 const caption = computed(() => {
@@ -26,6 +28,7 @@ const caption = computed(() => {
 });
 let ticker: ReturnType<typeof setInterval>;
 let unlisten: UnlistenFn | undefined;
+let stopChallengeListener: UnlistenFn | undefined;
 let dragFrame: number | undefined;
 let grip: { id: number; x: number; y: number; screenX: number; screenY: number } | undefined;
 let dragged = false;
@@ -43,7 +46,7 @@ watch(now, (current, previous) => {
     if (playback.value?.action === "celebrate") playback.value = undefined;
     return;
   }
-  if (!settings.value || !countdownVisible.value ||
+  if (challenge.value || !settings.value || !countdownVisible.value ||
       !appearance.value?.motion || appearance.value.skin === "classic") return;
   const date = crossedOffworkDate(previous, current, settings.value.startTime);
   if (!date || celebratedDays.has(date) || reducedMotion.matches) return;
@@ -59,6 +62,7 @@ async function refresh() {
     settings.value = snapshot.settings;
     doubleClickMs = snapshot.doubleClickMs;
     const skinChanged = appearance.value?.skin !== snapshot.countdownAppearance.skin;
+    if (skinChanged || !snapshot.countdownVisible) challenge.value = false;
     if (skinChanged) nextMove.value = 0;
     if (!snapshot.countdownVisible || !snapshot.countdownAppearance.motion || skinChanged) {
       cancelPendingMove();
@@ -158,6 +162,13 @@ onMounted(async () => {
   if (!isTauri()) return;
   try {
     unlisten = await listen("state-changed", refresh);
+    stopChallengeListener = await listen("start-chick-challenge", async () => {
+      await refresh();
+      if (appearance.value?.skin !== "chick" || !countdownVisible.value) return;
+      cancelPendingMove();
+      playback.value = undefined;
+      challenge.value = true;
+    });
   } catch {
     failed.value = true;
   }
@@ -169,6 +180,7 @@ onUnmounted(() => {
   clearInterval(ticker);
   if (dragFrame !== undefined) cancelAnimationFrame(dragFrame);
   unlisten?.();
+  stopChallengeListener?.();
 });
 </script>
 
@@ -194,9 +206,10 @@ onUnmounted(() => {
       @pointercancel="finishDrag"
       @lostpointercapture="finishDrag"
     >
-      <CountdownFace :clock="clock" :skin="appearance?.skin ?? 'classic'" :failed="failed"
+      <CountdownFace :clock="clock" :skin="challenge ? 'classic' : appearance?.skin ?? 'classic'" :failed="failed"
         :playback="playback" />
     </div>
+    <ChickCourt v-if="challenge" :now="now" @exit="challenge = false" />
     <button class="float-close" title="隐藏悬浮窗" aria-label="隐藏悬浮窗" @click="hide">
       <Icon name="close" :size="12" />
     </button>

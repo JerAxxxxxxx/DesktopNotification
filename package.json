@@ -1,7 +1,7 @@
 {
   "name": "offwork",
   "private": true,
-  "version": "0.6.15",
+  "version": "0.6.17",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "cargo test --manifest-path src-tauri/Cargo.toml",
-    "test:countdown": "node --test tests/countdown.test.mjs tests/holidays.test.mjs",
+    "test:countdown": "node --test tests/countdown.test.mjs tests/holidays.test.mjs tests/throws.test.mjs",
     "check": "vue-tsc --noEmit",
     "package": "tauri build"
   },

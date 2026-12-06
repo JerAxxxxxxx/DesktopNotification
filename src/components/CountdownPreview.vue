@@ -4,7 +4,8 @@ import { chickMoves, type CountdownAppearance, type PetPlayback } from "../types
 import type { WorkCountdown } from "../countdown";
 import CountdownFace from "./CountdownFace.vue";
 
-defineProps<{ skin: CountdownAppearance["skin"] }>();
+defineProps<{ skin: CountdownAppearance["skin"]; busy: boolean; visible: boolean }>();
+defineEmits<{ challenge: [] }>();
 
 const examples = {
   counting: { label: "平时", clock: { state: "counting", value: "00:54:08" } },
@@ -33,7 +34,7 @@ function previewCelebration() {
       <button v-for="(example, state) in examples" :key="state" type="button"
         :aria-pressed="phase === state" @click="selectPhase(state)">{{ example.label }}</button>
     </div>
-    <div class="widget-preview-stage">
+    <div class="widget-preview-stage" :data-skin="skin">
       <div class="float-clock" :data-phase="phase">
         <div class="float-grip">
           <CountdownFace :key="skin" :skin="skin" :clock="examples[phase].clock" :playback="playback" />
@@ -47,6 +48,12 @@ function previewCelebration() {
     <button v-if="skin !== 'classic'" class="text-button preview-celebration" type="button" @click="previewCelebration">
       试播下班彩蛋
     </button>
+    <div v-if="skin === 'chick'" class="challenge">
+      <button type="button" :disabled="busy" @click="$emit('challenge')">
+        {{ visible ? '鸡哥罚球 · 3 球' : '显示悬浮窗并罚球' }}
+      </button>
+      <small>按住桌面上的鸡哥，指针进绿区松手。</small>
+    </div>
   </details>
 </template>
 
@@ -77,6 +84,7 @@ function previewCelebration() {
   border-radius: 7px;
   background: #273043;
 }
+.widget-preview-stage[data-skin="chick"] { height: 96px; }
 .widget-preview-stage .float-clock {
   position: relative;
   inset: auto;
@@ -86,4 +94,7 @@ function previewCelebration() {
 }
 .widget-preview-stage .float-grip { cursor: default; }
 .preview-celebration { margin-top: 5px; font-size: 11px; }
+.challenge { margin-top: 8px; display: grid; gap: 4px; }
+.challenge button { background: #273f58; color: white; border-radius: 6px; padding: 6px; font-size: 12px; }
+.challenge small { color: #645775; font-size: 11px; }
 </style>

@@ -27,7 +27,13 @@ defineProps<{ action: ChickAction; duration: number }>();
   width: 48px;
   height: 40px;
   isolation: isolate;
+  transform-origin: center bottom;
 }
+/* Match the seated chick's 33.5px head width, keeping feet and props in sync. */
+[data-move="dribble"] { scale: 1.18; }
+[data-move="dance"] { scale: 1.31; }
+[data-move="rap"] { scale: 1.29; }
+[data-move="spin"] { scale: 1.52; }
 .pose {
   position: absolute;
   inset: 0;
@@ -90,7 +96,7 @@ defineProps<{ action: ChickAction; duration: number }>();
 }
 .note {
   position: absolute;
-  left: -8px;
+  left: -6px;
   top: 13px;
   color: #ffda70;
   font: bold 14px/1 "Segoe UI Symbol";
@@ -101,7 +107,7 @@ defineProps<{ action: ChickAction; duration: number }>();
 }
 .reply {
   left: auto;
-  right: -9px;
+  right: -6px;
   color: #f4a6dd;
   --drift: 6px;
   animation-delay: calc(var(--duration) * .2);
@@ -119,10 +125,10 @@ defineProps<{ action: ChickAction; duration: number }>();
 }
 .spin-ball {
   position: absolute;
-  width: 11px;
-  height: 11px;
-  left: 28.5px;
-  top: 2.5px;
+  width: 8.5px;
+  height: 8.5px;
+  left: 29.75px;
+  top: 5px;
   animation: toss var(--duration) linear both, spin var(--duration) linear both;
 }
 /* The middle pose's fingertip is at (34, 13.5) in the 48 × 40 frame. */

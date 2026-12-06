@@ -50,14 +50,14 @@ defineProps<{ skin: Exclude<CountdownAppearance["skin"], "classic"> }>();
 }
 .chick-bounce { animation: pat var(--celebration-duration) ease-in-out both; }
 @keyframes pat {
-  0%, 39%, 100% { scale: 1; }
-  21% { scale: 1.04 .96; }
+  0%, 39%, 100% { scale: 1.08; }
+  21% { scale: 1.12 1.04; }
 }
 .bouncing-ball {
   position: absolute;
-  width: 12px;
-  height: 12px;
-  left: calc(50% + 12px);
+  width: 13px;
+  height: 13px;
+  left: calc(50% + 13px);
   bottom: 22px;
   animation: bounce var(--celebration-duration) ease-in-out both;
 }
