@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { clockCaption, crossedOffworkDate, getWorkCountdown } from "../countdown";
 import { chickMoves, type CountdownAppearance, type PetPlayback, type Settings, type Snapshot } from "../types";
 import Icon from "./AppIcon.vue";
@@ -11,6 +12,26 @@ import ChickCourt from "./ChickCourt.vue";
 const now = ref(Date.now());
 const settings = ref<Settings>();
 const appearance = ref<CountdownAppearance>();
+const edge = ref<"left" | "right" | null>(null);
+let edgeCheck: ReturnType<typeof setTimeout>;
+let edgeRequest = 0;
+let stopMoveListener: UnlistenFn | undefined;
+function checkEdge() {
+  const request = ++edgeRequest;
+  clearTimeout(edgeCheck);
+  if (!appearance.value?.edgePeek || appearance.value.skin === "classic" || !countdownVisible.value) {
+    edge.value = null;
+    return;
+  }
+  edgeCheck = setTimeout(async () => {
+    try {
+      const side = await invoke<typeof edge.value>("countdown_peek_side");
+      if (request === edgeRequest) edge.value = side;
+    } catch {
+      if (request === edgeRequest) edge.value = null;
+    }
+  }, 90);
+}
 const countdownVisible = ref(false);
 const temporaryWorkDate = ref<string | null>(null);
 const failed = ref(false);
@@ -70,6 +91,7 @@ async function refresh() {
     }
     appearance.value = snapshot.countdownAppearance;
     countdownVisible.value = snapshot.countdownVisible;
+    checkEdge();
     temporaryWorkDate.value = snapshot.temporaryWorkDate;
     failed.value = false;
   } catch {
@@ -162,6 +184,7 @@ onMounted(async () => {
   if (!isTauri()) return;
   try {
     unlisten = await listen("state-changed", refresh);
+    stopMoveListener = await getCurrentWindow().onMoved(checkEdge);
     stopChallengeListener = await listen("start-chick-challenge", async () => {
       await refresh();
       if (appearance.value?.skin !== "chick" || !countdownVisible.value) return;
@@ -178,6 +201,8 @@ onMounted(async () => {
 onUnmounted(() => {
   cancelPendingMove();
   clearInterval(ticker);
+  clearTimeout(edgeCheck);
+  stopMoveListener?.();
   if (dragFrame !== undefined) cancelAnimationFrame(dragFrame);
   unlisten?.();
   stopChallengeListener?.();
@@ -189,6 +214,8 @@ onUnmounted(() => {
     class="float-clock"
     :class="{ 'float-pet-motion': appearance?.motion }"
     :data-phase="clock?.state"
+    :data-edge="challenge ? null : edge"
+    :data-skin="appearance?.skin"
     aria-label="下班和加班计时"
     @contextmenu.prevent
   >
@@ -206,6 +233,7 @@ onUnmounted(() => {
       @pointercancel="finishDrag"
       @lostpointercapture="finishDrag"
     >
+      <span v-if="edge && !challenge" class="peek-head" aria-hidden="true"></span>
       <CountdownFace :clock="clock" :skin="challenge ? 'classic' : appearance?.skin ?? 'classic'" :failed="failed"
         :playback="playback" />
     </div>
@@ -236,5 +264,32 @@ html.countdown-mode {
   pointer-events: auto;
 }
 .float-close:hover { background: #e1e5e6; }
+.peek-head { display: none; }
+/* The pet and its props keep their normal stage while an action is playing. */
+.float-clock[data-edge]:not(:hover, :has(:focus-visible, .chick-move, .float-celebration)) {
+  width: max-content;
+  height: 20px;
+  border-bottom: 2px solid var(--indicator);
+  overflow: hidden;
+  &[data-edge="right"] { left: auto; }
+  &[data-edge="left"] { right: auto; }
+  & .float-pet, & .float-close, & .float-line { display: none; }
+  & .float-grip { padding: 0 4px 0 0; gap: 3px; }
+  &[data-edge="right"] .float-grip { flex-direction: row-reverse; padding: 0 0 0 4px; }
+  & .float-time { font-size: 12px; }
+  & .peek-head {
+    display: block;
+    width: 22px;
+    height: 18px;
+    background-repeat: no-repeat;
+    background-size: 84px auto;
+  }
+  &[data-skin="chick"] .peek-head { background-image: url("../assets/countdown/chick-alert.png"); background-position: -29px -3px; }
+  &[data-skin="cat"] .peek-head { background-image: url("../resting-tabby.png"); background-position: -10px -5px; }
+  &[data-skin="dog"] .peek-head { background-image: url("../assets/countdown/dog-sitting.png"); background-position: -26px -1px; }
+  &[data-skin="dragon"] .peek-head { background-image: url("../assets/countdown/dragon-reading.png"); background-position: -34px -4px; }
+  &[data-edge="left"][data-skin="dog"] .peek-head,
+  &[data-edge="right"]:not([data-skin="dog"]) .peek-head { transform: scaleX(-1); }
+}
 .float-clock :focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
 </style>

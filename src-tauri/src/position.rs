@@ -11,6 +11,20 @@ pub struct Placement {
     y: f64,
 }
 
+impl Placement {
+    pub fn peek_side(&self) -> Option<&'static str> {
+        (self.x <= 12.).then_some(if self.right { "right" } else { "left" })
+    }
+
+    pub fn snap_if_near(&mut self, w: &WebviewWindow) -> tauri::Result<()> {
+        if self.peek_side().is_some() {
+            self.x = 0.;
+            restore(w, Some(self), w.outer_size()?.to_logical(w.scale_factor()?))?;
+        }
+        Ok(())
+    }
+}
+
 fn extents(m: &Monitor, size: tauri::LogicalSize<f64>) -> (f64, f64) {
     let area = m.work_area();
     let scale = m.scale_factor();
@@ -94,6 +108,21 @@ pub fn recover_offscreen(w: &WebviewWindow) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn peek_uses_only_the_nearest_horizontal_edge() {
+        let mut p = Placement {
+            monitor: None,
+            right: false,
+            bottom: true,
+            x: 12.,
+            y: 0.,
+        };
+        assert_eq!(p.peek_side(), Some("left"));
+        p.right = true;
+        assert_eq!(p.peek_side(), Some("right"));
+        p.x = 12.5;
+        assert_eq!(p.peek_side(), None);
+    }
     #[test]
     fn remembered_edge_survives_resizing_and_clamps() {
         assert_eq!(anchor(880., 900.), (true, 20.));

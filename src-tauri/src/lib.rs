@@ -198,6 +198,13 @@ fn set_countdown_appearance(
 }
 
 #[tauri::command]
+fn countdown_peek_side(window: tauri::WebviewWindow) -> Result<Option<&'static str>, String> {
+    position::capture(&window)
+        .map(|placement| placement.and_then(|p| p.peek_side()))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn move_countdown(
     window: tauri::WebviewWindow,
     x: f64,
@@ -220,9 +227,14 @@ fn move_countdown(
         .map_err(|e| e.to_string())?;
     if finished == Some(true) {
         let placement = position::capture(&window).map_err(|e| e.to_string())?;
-        if let Some(placement) = placement {
+        if let Some(mut placement) = placement {
             let state = window.state::<AppState>();
             let mut runtime = state.lock().map_err(|e| e.to_string())?;
+            if runtime.countdown_appearance.edge_peek
+                && runtime.countdown_appearance.skin != CountdownSkin::Classic
+            {
+                placement.snap_if_near(&window).map_err(|e| e.to_string())?;
+            }
             runtime.countdown_position = Some(placement);
             runtime.persist()?;
         }
@@ -602,6 +614,7 @@ pub fn run() {
             set_countdown_visibility,
             set_countdown_appearance,
             move_countdown,
+            countdown_peek_side,
             reminder_action,
             test_reminder,
             open_settings,

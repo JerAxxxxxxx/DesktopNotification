@@ -564,6 +564,7 @@ textarea {
   font: inherit;
 }
 .widget-motion { margin-top: 5px; }
+.edge-hint { display: block; margin-top: 4px; color: #685c75; font-size: 11px; }
 .widget-card .secondary:hover:not(:disabled) { background: #ede1f8; }
 .full-width {
   width: 100%;

@@ -132,6 +132,7 @@ pub enum CountdownSkin {
 pub struct CountdownAppearance {
     pub skin: CountdownSkin,
     pub motion: bool,
+    pub edge_peek: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -195,6 +196,7 @@ mod tests {
         assert!(old.countdown_visible);
         assert_eq!(old.countdown_appearance.skin, CountdownSkin::Classic);
         assert!(!old.countdown_appearance.motion);
+        assert!(!old.countdown_appearance.edge_peek);
         assert_eq!(old.settings.start_time, "17:30");
         assert_eq!(old.settings.sedentary_minutes, 0);
 
@@ -203,6 +205,7 @@ mod tests {
             countdown_appearance: CountdownAppearance {
                 skin: CountdownSkin::Cat,
                 motion: true,
+                edge_peek: true,
             },
             ..old
         };
@@ -211,12 +214,13 @@ mod tests {
         assert!(!round_trip.countdown_visible);
         assert_eq!(round_trip.countdown_appearance.skin, CountdownSkin::Cat);
         assert!(round_trip.countdown_appearance.motion);
+        assert!(round_trip.countdown_appearance.edge_peek);
     }
 
     #[test]
     fn pet_skins_survive_restarting_from_saved_settings() {
         for skin in ["dog", "chick", "dragon"] {
-            let appearance = serde_json::json!({ "skin": skin, "motion": true });
+            let appearance = serde_json::json!({ "skin": skin, "motion": true, "edgePeek": false });
             let saved: Saved = serde_json::from_value(serde_json::json!({
                 "countdown_appearance": appearance
             }))

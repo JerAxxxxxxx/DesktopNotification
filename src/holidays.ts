@@ -36,6 +36,34 @@ export function officialWorkday(date: string) {
   return kind === "unknown" ? undefined : kind === "work" || kind === "makeup";
 }
 
+export type PaydayRule = "fixed" | "earlier" | "later";
+
+export function nextPayday(today: string, day: number, rule: PaydayRule) {
+  if (!Number.isInteger(day) || day < 1 || day > 31) return null;
+  const current = new Date(today);
+  const year = current.getUTCFullYear();
+  const month = current.getUTCMonth();
+  // An adjacent month's nominal payday can move across a month or year boundary.
+  for (let offset = -1; offset <= 2; offset++) {
+    const first = Date.UTC(year, month + offset, 1) / dayMs;
+    const last = Date.UTC(year, month + offset + 1, 0) / dayMs;
+    let date = Math.min(first + day - 1, last);
+    let estimated = false;
+    if (rule !== "fixed") {
+      while (true) {
+        const work = officialWorkday(isoDay(date));
+        const weekday = new Date(date * dayMs).getUTCDay();
+        if (work === undefined) estimated = true;
+        if (work ?? (weekday !== 0 && weekday !== 6)) break;
+        date += rule === "later" ? 1 : -1;
+      }
+    }
+    const daysUntil = date - dayNumber(today);
+    if (daysUntil >= 0) return { date: isoDay(date), daysUntil, estimated };
+  }
+  return null;
+}
+
 export function monthCells(month: string) {
   const start = dayNumber(month + "-01");
   const mondayOffset = (new Date(start * dayMs).getUTCDay() + 6) % 7;

@@ -4,6 +4,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import Icon from "./AppIcon.vue";
 import CountdownPreview from "./CountdownPreview.vue";
+import PaydayPanel from "./PaydayPanel.vue";
 
 import { version as appVersion } from "../../package.json";
 import { getWorkCountdown, localDateKey } from "../countdown";
@@ -213,6 +214,7 @@ onUnmounted(() => {
     </section>
 
     <HolidayPanel :now="now" />
+    <PaydayPanel :now="now" />
 
     <div class="workspace-grid">
       <form class="settings-card" :inert="connected && (!snapshot || busy)" @submit.prevent="save">
@@ -359,6 +361,13 @@ onUnmounted(() => {
               :checked="snapshot.countdownAppearance.motion" :disabled="busy"
               @change="changeAppearance({ motion: ($event.target as HTMLInputElement).checked })" />
           </div>
+          <div v-if="snapshot && snapshot.countdownAppearance.skin !== 'classic'" class="toggle-row widget-motion">
+            <span id="edge-peek-label" title="拖到屏幕左边或右边，移开鼠标后收起">靠边探头</span>
+            <input id="edge-peek" class="switch" type="checkbox" role="switch" aria-labelledby="edge-peek-label"
+              :checked="snapshot.countdownAppearance.edgePeek" :disabled="busy"
+              @change="changeAppearance({ edgePeek: ($event.target as HTMLInputElement).checked })" />
+          </div>
+          <small v-if="snapshot?.countdownAppearance.edgePeek && snapshot.countdownAppearance.skin !== 'classic'" class="edge-hint">拖到左右边缘后松手，移入展开。</small>
           <CountdownPreview :skin="snapshot?.countdownAppearance.skin ?? 'classic'"
             :busy="busy" :visible="!!snapshot?.countdownVisible" @challenge="startChallenge" />
           <button

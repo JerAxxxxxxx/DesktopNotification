@@ -12,6 +12,7 @@ export interface Settings {
 export interface CountdownAppearance {
   skin: "classic" | "cat" | "dog" | "chick" | "dragon";
   motion: boolean;
+  edgePeek: boolean;
 }
 
 export interface Snapshot {

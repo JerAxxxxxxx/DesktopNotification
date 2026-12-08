@@ -4,6 +4,21 @@ import { getHolidayCountdowns, getRestCountdown } from "../src/holidays.ts";
 
 const at = (value) => new Date(value).getTime();
 
+test("发薪日覆盖短月、跨年、顺延上月工资、补班与未收录年份", async () => {
+  const { nextPayday } = await import("../src/holidays.ts");
+  const pay = (date, day, rule) => nextPayday(date, day, rule);
+  assert.equal(pay("2027-02-25", 31, "fixed").date, "2027-02-28");
+  assert.equal(pay("2028-02-28", 31, "fixed").date, "2028-02-29");
+  assert.equal(pay("2026-12-30", 1, "earlier").date, "2026-12-31");
+  assert.equal(pay("2027-05-02", 30, "later").date, "2027-05-31");
+  assert.equal(pay("2026-11-01", 31, "later").date, "2026-11-02");
+  assert.equal(pay("2027-05-08", 8, "later").daysUntil, 0);
+  assert.equal(pay("2027-02-05", 10, "later").date, "2027-02-14");
+  assert.equal(pay("2028-01-01", 1, "later").estimated, true);
+  assert.equal(pay("2028-01-01", 1, "fixed").estimated, false);
+  assert.equal(pay("2027-05-08", 0, "fixed"), null);
+});
+
 test("元旦倒计时按北京时间跨年，与电脑时区或当前秒数无关", () => {
   const before = getHolidayCountdowns(at("2026-12-31T15:59:59Z"))[0];
   assert.equal(before.name, "元旦");
