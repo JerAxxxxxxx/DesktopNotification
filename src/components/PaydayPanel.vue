@@ -3,7 +3,8 @@ import { computed, ref } from "vue";
 import { beijingDate, nextPayday, type PaydayRule } from "../holidays";
 import Icon from "./AppIcon.vue";
 
-const props = defineProps<{ now: number }>();
+const props = defineProps<{ now: number; expanded: boolean }>();
+defineEmits<{ toggle: [] }>();
 const key = "offwork-payday";
 const day = ref(0);
 const rule = ref<PaydayRule>("fixed");
@@ -26,14 +27,17 @@ function save() {
 </script>
 
 <template>
-  <details class="payday">
-    <summary>
-      <Icon name="wallet" :size="17" />
-      <strong>发薪日</strong>
-      <span v-if="payday" class="date">{{ format.format(new Date(payday.date)) }}{{ payday.estimated ? ' · 预计' : '' }}</span>
-      <b>{{ payday ? (payday.daysUntil === 0 ? '今天发薪' : '还有 ' + payday.daysUntil + ' 天') : '设置日期' }}</b>
-      <Icon name="chevron" :size="13" />
-    </summary>
+  <button type="button" class="overview-button payday-summary" :aria-expanded="expanded"
+    title="发薪日设置" @click="$emit('toggle')">
+    <span class="overview-icon"><Icon name="wallet" /></span>
+    <span v-if="payday">
+      <strong>{{ payday.daysUntil === 0 ? '今天发薪' : payday.daysUntil + ' 天后发薪' }}</strong>
+      <small>{{ payday.estimated ? '预计 ' : '' }}{{ format.format(new Date(payday.date)) }}</small>
+    </span>
+    <span v-else><strong>发薪日</strong><small>设置日期</small></span>
+    <Icon name="chevron" :size="14" />
+  </button>
+  <div v-if="expanded" class="overview-detail payday">
     <div class="fields">
       <label>每月发薪日
         <select v-model.number="day" @change="save">
@@ -50,16 +54,14 @@ function save() {
     <small v-if="day >= 29">当月没有这个日期时，按月末计算。</small>
     <small v-if="rule !== 'fixed'">按法定放假与调休计算，未收录年份按周一至周五估算。</small>
     <small v-if="error" role="alert">{{ error }}</small>
-  </details>
+  </div>
 </template>
 
 <style scoped>
-.payday { margin: 0 0 12px; padding: 0 14px; background: #f7faf8; border: 1px solid #d9e6df; border-radius: 12px; color: #315a4d; }
-summary { cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 9px 0; font-size: 13px; }
-summary b { margin-left: auto; font-size: 12px; }
-.date, small { color: #576b62; font-size: 12px; }
+.payday { padding: 12px 20px 0; }
+.payday-summary .overview-icon { background: #e2f5ef; color: #29836c; }
 .fields { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 3px 0 10px; }
 .fields label { display: flex; align-items: center; gap: 7px; font-size: 12px; }
-select { width: auto; }
+select { padding: 4px 8px; border: 1px solid #ddd9eb; border-radius: 6px; background: #fff; }
 small { display: block; padding-bottom: 7px; }
 </style>

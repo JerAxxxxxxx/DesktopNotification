@@ -127,12 +127,26 @@ pub enum CountdownSkin {
     Dragon,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CountdownAppearance {
     pub skin: CountdownSkin,
     pub motion: bool,
     pub edge_peek: bool,
+    pub holiday_outfit: bool,
+    pub speech: bool,
+}
+
+impl Default for CountdownAppearance {
+    fn default() -> Self {
+        Self {
+            skin: CountdownSkin::Classic,
+            motion: false,
+            edge_peek: false,
+            holiday_outfit: true,
+            speech: false,
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -197,6 +211,8 @@ mod tests {
         assert_eq!(old.countdown_appearance.skin, CountdownSkin::Classic);
         assert!(!old.countdown_appearance.motion);
         assert!(!old.countdown_appearance.edge_peek);
+        assert!(old.countdown_appearance.holiday_outfit);
+        assert!(!old.countdown_appearance.speech);
         assert_eq!(old.settings.start_time, "17:30");
         assert_eq!(old.settings.sedentary_minutes, 0);
 
@@ -206,6 +222,8 @@ mod tests {
                 skin: CountdownSkin::Cat,
                 motion: true,
                 edge_peek: true,
+                holiday_outfit: false,
+                speech: true,
             },
             ..old
         };
@@ -215,16 +233,21 @@ mod tests {
         assert_eq!(round_trip.countdown_appearance.skin, CountdownSkin::Cat);
         assert!(round_trip.countdown_appearance.motion);
         assert!(round_trip.countdown_appearance.edge_peek);
+        assert!(!round_trip.countdown_appearance.holiday_outfit);
+        assert!(round_trip.countdown_appearance.speech);
     }
 
     #[test]
     fn pet_skins_survive_restarting_from_saved_settings() {
         for skin in ["dog", "chick", "dragon"] {
-            let appearance = serde_json::json!({ "skin": skin, "motion": true, "edgePeek": false });
+            let mut appearance =
+                serde_json::json!({ "skin": skin, "motion": true, "edgePeek": false });
             let saved: Saved = serde_json::from_value(serde_json::json!({
                 "countdown_appearance": appearance
             }))
             .unwrap();
+            appearance["holidayOutfit"] = true.into();
+            appearance["speech"] = false.into();
             assert_eq!(
                 serde_json::to_value(saved.countdown_appearance).unwrap(),
                 appearance

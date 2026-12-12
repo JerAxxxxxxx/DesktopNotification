@@ -4,8 +4,8 @@ import { getHolidayCountdowns, getRestCountdown, holidayYear, firstDate, lastDat
 import { lunarDate, dailyAlmanac } from "../almanac";
 import Icon from "./AppIcon.vue";
 
-const props = defineProps<{ now: number }>();
-const expanded = ref(false);
+const props = defineProps<{ now: number; expanded: boolean }>();
+defineEmits<{ toggle: [] }>();
 const tab = ref<"month" | "list">("month");
 const today = computed(() => beijingDate(props.now));
 const picked = ref<string | null>(null);
@@ -38,26 +38,22 @@ function dateRange(start: string, end: string) {
 </script>
 
 <template>
-  <details class="holiday-panel" @toggle.self="expanded = ($event.currentTarget as HTMLDetailsElement).open">
-    <summary class="holiday-summary">
-      <span class="holiday-icon"><Icon name="calendar" :size="20" /></span>
-      <span class="holiday-intro">
-        <strong>休息日倒计时</strong>
-        <span v-if="rest">{{ shortDate(rest.date) }} · {{ weekday.format(Date.parse(rest.date)) }}</span>
-        <span v-else>已收录至 {{ holidayYear }} 年底</span>
-      </span>
-      <span v-if="rest" class="holiday-featured">
-        <span>{{ rest.name }}</span>
-        <strong>{{ rest.daysUntil === 0 ? "今天休息" : `还有 ${rest.daysUntil} 天` }}</strong>
-      </span>
-      <span v-else class="holiday-featured">暂无后续安排</span>
-      <Icon class="holiday-chevron" name="chevron" :size="16" />
-    </summary>
+  <button class="overview-button holiday-summary" type="button" :aria-expanded="expanded"
+    title="休息日倒计时与月历" @click="$emit('toggle')">
+    <span class="overview-icon"><Icon name="calendar" /></span>
+    <span v-if="rest">
+      <strong>{{ rest.daysUntil === 0 ? '今天休息' : rest.daysUntil === 1 ? '明天休息' : rest.daysUntil + ' 天后休息' }}</strong>
+      <small>{{ shortDate(rest.date) }} · {{ rest.name === '周末' ? weekday.format(Date.parse(rest.date)) : rest.name }}</small>
+    </span>
+    <span v-else><strong>查看月历</strong><small>已收录至 {{ holidayYear }} 年</small></span>
+    <Icon name="chevron" :size="14" />
+  </button>
+  <div v-if="expanded" class="overview-detail holiday-panel">
     <nav class="calendar-tabs" aria-label="日历视图">
       <button :aria-pressed="tab === 'month'" @click="tab = 'month'">月历</button>
       <button :aria-pressed="tab === 'list'" @click="tab = 'list'">假期列表</button>
     </nav>
-    <template v-if="expanded && tab === 'month'">
+    <template v-if="tab === 'month'">
       <div class="calendar-layout">
         <div>
           <div class="month-controls">
@@ -104,7 +100,7 @@ function dateRange(start: string, end: string) {
       </div>
       <div class="calendar-legend"><span v-for="kind in (['work', 'weekend', 'holiday', 'makeup'] as const)" :key="kind"><i :data-kind="kind"></i>{{ labels[kind] }}</span></div>
     </template>
-    <template v-else-if="expanded">
+    <template v-else>
       <ul v-if="holidays.length" class="holiday-list">
         <li v-for="holiday in holidays" :key="holiday.start">
           <span class="holiday-name">{{ holiday.name }}</span>
@@ -114,60 +110,11 @@ function dateRange(start: string, end: string) {
       </ul>
       <p v-else class="holiday-note">已收录至 {{ holidayYear }} 年，暂无后续假期安排。</p>
     </template>
-  </details>
+  </div>
 </template>
 
 <style scoped>
-.holiday-panel {
-  margin-bottom: 12px;
-  border: 1px solid #e7dfee;
-  border-radius: 15px;
-  background: #fff;
-  box-shadow: 0 4px 16px #3e235708;
-}
-.holiday-summary {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  min-height: 49px;
-  padding: 6px 12px;
-  cursor: pointer;
-  list-style: none;
-  border-radius: 14px;
-}
-.holiday-summary::-webkit-details-marker { display: none; }
-.holiday-summary:hover { background: #fbf8fd; }
-.holiday-summary:focus-visible { outline: 3px solid #a888de; outline-offset: 2px; }
-.holiday-icon {
-  display: grid;
-  place-items: center;
-  width: 31px;
-  height: 31px;
-  flex: 0 0 auto;
-  color: #65479c;
-  background: #f1e9f9;
-  border-radius: 10px;
-}
-.holiday-intro { display: grid; }
-.holiday-intro > span,
-.holiday-dates,
-.holiday-note { font-size: 12px; color: #6e637d; }
-.holiday-featured {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  white-space: nowrap;
-  color: #503b73;
-}
-.holiday-featured strong {
-  padding: 3px 9px;
-  border-radius: 8px;
-  background: #f1e9f9;
-  font-variant-numeric: tabular-nums;
-}
-.holiday-chevron { flex: 0 0 auto; color: #765aa8; }
-.holiday-panel[open] .holiday-chevron { transform: rotate(180deg); }
+.holiday-dates, .holiday-note { font-size: 12px; color: #6e637d; }
 .holiday-list { margin: 0 15px; padding: 0; list-style: none; }
 .holiday-list li {
   display: grid;

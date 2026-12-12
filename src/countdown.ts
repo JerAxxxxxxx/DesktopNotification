@@ -1,4 +1,4 @@
-import { officialWorkday } from "./holidays.ts";
+import { firstDate, lastDate, officialWorkday } from "./holidays.ts";
 import type { Settings } from "./types";
 
 export type WorkCountdown =
@@ -35,15 +35,37 @@ export function crossedOffworkDate(previous: number, now: number, startTime: str
   if (previous < target && now >= target) return localDateKey(date);
 }
 
+type Schedule = Pick<Settings, "days" | "followHolidayCalendar">;
+
+function isWorkday(settings: Schedule, day: Date, date: string, temporaryWorkDate?: string | null) {
+  const official = settings.followHolidayCalendar ? officialWorkday(date) : undefined;
+  return date === temporaryWorkDate || (official ?? settings.days[(day.getDay() + 6) % 7]);
+}
+
+export function workYear(settings: Schedule, today: string, finished: boolean, temporaryWorkDate?: string | null) {
+  const year = Number(today.slice(0, 4));
+  const estimated = settings.followHolidayCalendar &&
+    (year + "-01-01" < firstDate || year + "-12-31" > lastDate);
+  let total = 0;
+  let completed = 0;
+  // Walk local dates at noon so clock changes do not shift the weekday.
+  for (const day = new Date(year, 0, 1, 12); day.getFullYear() === year; day.setDate(day.getDate() + 1)) {
+    const date = localDateKey(day);
+    if (!isWorkday(settings, day, date, date === today ? temporaryWorkDate : null)) continue;
+    total++;
+    if (date < today || (date === today && finished)) completed++;
+  }
+  return { total, completed, remaining: total - completed, estimated };
+}
+
 export function getWorkCountdown(
-  settings: Pick<Settings, "startTime" | "days" | "followHolidayCalendar">,
+  settings: Schedule & Pick<Settings, "startTime">,
   now: number,
   temporaryWorkDate?: string | null,
 ): WorkCountdown {
   const target = new Date(now);
   const date = localDateKey(target);
-  const official = settings.followHolidayCalendar ? officialWorkday(date) : undefined;
-  if (date !== temporaryWorkDate && !(official ?? settings.days[(target.getDay() + 6) % 7])) return { state: "dayOff" };
+  if (!isWorkday(settings, target, date, temporaryWorkDate)) return { state: "dayOff" };
 
   const delta = offworkTimestamp(target, settings.startTime) - now;
   const state = delta <= 0 ? "overtime" : delta <= 30 * 60_000 ? "soon" : "counting";

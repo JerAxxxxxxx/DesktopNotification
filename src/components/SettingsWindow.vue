@@ -1,17 +1,23 @@
 <script setup lang="ts">
-import { defineAsyncComponent, computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import Icon from "./AppIcon.vue";
+import CommuteScene from "./CommuteScene.vue";
+import CountdownFace from "./CountdownFace.vue";
 import CountdownPreview from "./CountdownPreview.vue";
+import HolidayPanel from "./HolidayPanel.vue";
 import PaydayPanel from "./PaydayPanel.vue";
+import WorkYearPanel from "./WorkYearPanel.vue";
 
 import { version as appVersion } from "../../package.json";
 import { getWorkCountdown, localDateKey } from "../countdown";
 import { defaultSettings } from "../defaults";
 import type { CountdownAppearance, Snapshot } from "../types";
 
-const HolidayPanel = defineAsyncComponent(() => import("./HolidayPanel.vue"));
+import { lunarDate } from "../almanac";
+import { outfitOn } from "../pets";
+
 const connected = isTauri();
 const settings = ref(structuredClone(defaultSettings));
 const snapshot = ref<Snapshot | null>(null);
@@ -23,6 +29,8 @@ const now = ref(Date.now());
 const workClock = computed(() =>
   getWorkCountdown(snapshot.value?.settings ?? defaultSettings, now.value, snapshot.value?.temporaryWorkDate),
 );
+const scene = computed(() => workClock.value.state === "counting" && new Date(now.value).getHours() < 12
+  ? "morning" : workClock.value.state);
 const workClockLabel = computed(() =>
   workClock.value.state === "overtime" ? "已加班" :
     workClock.value.state === "dayOff" ? "休息日" : "距离下班",
@@ -33,6 +41,26 @@ const dirty = computed(
     JSON.stringify(settings.value) !== JSON.stringify(snapshot.value.settings),
 );
 const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
+const expanded = ref<"calendar" | "payday" | null>(null);
+function togglePanel(name: "calendar" | "payday") {
+  expanded.value = expanded.value === name ? null : name;
+}
+const moreOpen = ref(false);
+const daysOpen = ref(false);
+const previewOpen = ref(false);
+const daysSummary = computed(() => {
+  const selected = weekdays.filter((_, i) => settings.value.days[i]);
+  if (!selected.length) return "请选择日期";
+  if (selected.length === 7) return "每天";
+  if (selected.join("") === "一二三四五") return "周一至周五";
+  return "周" + selected.join("、");
+});
+const petOptions = [
+  { id: "widget-motion", key: "motion", label: "悬浮窗动效", hint: "开启到点彩蛋和桌宠动作" },
+  { id: "edge-peek", key: "edgePeek", label: "靠边探头", hint: "拖到左右边缘后松手，移入展开" },
+  { id: "holiday-outfit", key: "holidayOutfit", label: "节日限定装扮", hint: "节前一周自动换装，节日当天恢复" },
+  { id: "pet-speech", key: "speech", label: "桌宠对话气泡", hint: "每半小时显示一句，约 4 秒后消失" },
+] as const;
 const phaseLabel = computed(
   () =>
     ({
@@ -52,9 +80,13 @@ const nextLabel = computed(() =>
       })
     : "— — : — —",
 );
-const temporaryToday = computed(() => snapshot.value?.temporaryWorkDate === localDateKey(new Date(now.value)));
-const todayHeading = computed(() => workClock.value.state === "dayOff" ? "今天休息" :
-  (temporaryToday.value ? "今天临时上班 · " : "今天 ") + (snapshot.value?.settings.startTime ?? defaultSettings.startTime) + " 下班");
+const localToday = computed(() => localDateKey(new Date(now.value)));
+const lunarToday = computed(() => lunarDate(localToday.value).monthDay);
+const skin = computed(() => snapshot.value?.countdownAppearance.skin ?? "classic");
+const outfit = computed(() => skin.value !== "classic" && snapshot.value?.countdownAppearance.holidayOutfit
+  ? outfitOn(localToday.value) : undefined);
+const temporaryToday = computed(() => snapshot.value?.temporaryWorkDate === localToday.value);
+const todayHeading = computed(() => (temporaryToday.value ? "临时上班 · " : "今天 ") + (snapshot.value?.settings.startTime ?? defaultSettings.startTime) + " 下班");
 const reminderSummary = computed(() => {
   if (!snapshot.value) return "正在读取提醒安排";
   if (snapshot.value.paused) return "今日下班提醒已暂停";
@@ -62,13 +94,10 @@ const reminderSummary = computed(() => {
   if (snapshot.value.nextAt != null) return "下次下班提醒 " + nextLabel.value;
   return phaseLabel.value;
 });
-const today = computed(() =>
-  new Date(now.value).toLocaleDateString("zh-CN", {
-    month: "long",
-    day: "numeric",
-    weekday: "long",
-  }),
-);
+const today = computed(() => {
+  const date = new Date(localToday.value + "T12:00:00");
+  return `${date.getMonth() + 1} 月 ${date.getDate()} 日　星期${weekdays[(date.getDay() + 6) % 7]}`;
+});
 let interval: ReturnType<typeof setInterval>;
 let toastTimer: ReturnType<typeof setTimeout>;
 const unlisteners: UnlistenFn[] = [];
@@ -102,6 +131,11 @@ async function run(operation: () => Promise<void>) {
   }
 }
 async function save() {
+  if (!settings.value.message.trim()) {
+    moreOpen.value = true;
+    notify("请填写提醒文案");
+    return;
+  }
   await run(async () => {
     const data = await invoke<Snapshot>("save_settings", {
       settings: JSON.parse(JSON.stringify(settings.value)),
@@ -177,231 +211,157 @@ onUnmounted(() => {
   <main class="app-shell">
     <header class="page-header">
       <div class="brand">
-        <div class="brand-symbol"><Icon name="sun" :size="28" /></div>
-        <div>
-          <h1>下班啦<span>OFFWORK</span></h1>
-          <p>工作有时，生活也是。</p>
-        </div>
+        <div class="brand-symbol"><Icon name="sunset" :size="23" /></div>
+        <h1>下班啦</h1><span>OFFWORK</span>
       </div>
-      <div class="header-date"><span class="live-dot" /> {{ today }}</div>
+      <div class="header-date">{{ today }} <span>农历{{ lunarToday }}</span></div>
     </header>
-    <div v-if="!connected" class="notice">
-      当前为界面预览。请在桌面应用中设置和接收提醒。
-    </div>
+    <div v-if="!connected" class="notice">当前为界面预览。请在桌面应用中设置和接收提醒。</div>
     <div v-if="error || readError || snapshot?.warning" class="notice error" role="alert">
       {{ error || readError || snapshot?.warning }}
     </div>
 
     <section class="hero" :data-phase="workClock.state" aria-label="今日计时">
+      <CommuteScene :data-scene="scene" />
       <div class="hero-copy">
-        <span class="eyebrow">今日安排</span>
-        <h2>{{ todayHeading }}</h2>
+        <span class="hero-clock-label">{{ workClockLabel }}</span>
+        <h2 class="hero-clock-value" v-if="workClock.state === 'dayOff'">休息中</h2>
+        <h2 class="hero-clock-value" v-else>
+          <template v-for="(part, index) in workClock.value.split(':')" :key="index"><span v-if="index">:</span>{{ part }}</template>
+        </h2>
         <div class="today-actions">
-          <span>{{ reminderSummary }}</span>
+          <span>{{ workClock.state === 'dayOff' ? '今天没有下班和久坐提醒' : todayHeading }}</span>
           <button v-if="workClock.state === 'dayOff' || temporaryToday" :disabled="busy || !snapshot"
             @click="action(temporaryToday ? 'cancel_work_today' : 'work_today')">{{ temporaryToday ? "取消临时上班" : "今天临时上班" }}</button>
           <button v-if="workClock.state !== 'dayOff' && snapshot && snapshot.phase !== 'finished'" :disabled="busy"
-            @click="action(snapshot.paused ? 'resume' : 'pause')">{{ snapshot.paused ? "恢复今日提醒" : "今天不再提醒" }}</button>
+            @click="action(snapshot.paused ? 'resume' : 'pause')">
+            <Icon :name="snapshot.paused ? 'play' : 'pause'" :size="13" />
+            {{ snapshot.paused ? "恢复今日提醒" : "今天不再提醒" }}
+          </button>
         </div>
-      </div>
-      <div class="hero-art" aria-hidden="true">
-      </div>
-      <div class="hero-clock">
-        <span class="hero-clock-label"><span class="tiny-dot" />{{ workClockLabel }}</span>
-        <p v-if="workClock.state !== 'dayOff'" class="hero-clock-value">{{ workClock.value }}</p>
-        <p v-else class="hero-clock-value day-off">休息中</p>
       </div>
     </section>
 
-    <HolidayPanel :now="now" />
-    <PaydayPanel :now="now" />
+    <section class="overview" aria-label="日历和年度进度" @keydown.esc="expanded = null">
+      <HolidayPanel :now="now" :expanded="expanded === 'calendar'" @toggle="togglePanel('calendar')" />
+      <PaydayPanel :now="now" :expanded="expanded === 'payday'" @toggle="togglePanel('payday')" />
+      <WorkYearPanel :today="localToday" :finished="workClock.state === 'overtime'"
+        :settings="snapshot?.settings ?? defaultSettings" :temporary-work-date="snapshot?.temporaryWorkDate" />
+    </section>
 
     <div class="workspace-grid">
       <form class="settings-card" :inert="connected && (!snapshot || busy)" @submit.prevent="save">
         <div class="section-heading">
-          <div>
-            <h2><Icon name="clock" /> 提醒安排</h2>
-          </div>
-          <label class="sedentary-setting">久坐提醒
-            <select v-model.number="settings.sedentaryMinutes" aria-label="久坐提醒间隔">
-              <option :value="0">关闭</option>
-              <option v-for="minutes in [30, 45, 60]" :key="minutes" :value="minutes">每 {{ minutes }} 分钟</option>
-            </select>
-          </label>
+          <h2><Icon name="bell" :size="17" />提醒安排</h2>
+          <button type="button" class="more-toggle link" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen">
+            更多设置 <Icon name="chevron" :size="13" />
+          </button>
         </div>
         <div class="time-fields">
-          <label
-            >下班时间<input
-              v-model="settings.startTime"
-              type="time"
-              required
-              aria-label="下班时间" /></label
-          ><span class="time-separator">至</span
-          ><label
-            >停止提醒时间<input
-              v-model="settings.endTime"
-              type="time"
-              required
-              aria-label="停止提醒时间"
-          /></label>
+          <label>下班时间<input v-model="settings.startTime" type="time" required aria-label="下班时间" /></label>
+          <label>停止提醒<input v-model="settings.endTime" type="time" required aria-label="停止提醒时间" /></label>
+          <label>重复间隔
+            <span class="number-field">
+              <input id="interval" v-model.number="settings.intervalMinutes" type="number" min="1" max="1440" step="1" required />
+              分钟
+            </span>
+          </label>
         </div>
-        <div class="interval-row">
-          <div>
-            <label for="interval">重复提醒间隔</label>
-          </div>
-          <div class="number-field">
-            <input
-              id="interval"
-              v-model.number="settings.intervalMinutes"
-              type="number"
-              min="1"
-              max="1440"
-              step="1"
-              required
-            /><span>分钟</span>
-          </div>
-        </div>
-        <div class="calendar-rule toggle-row">
+        <label class="toggle-row sedentary-setting">久坐提醒
+          <select v-model.number="settings.sedentaryMinutes" aria-label="久坐提醒间隔">
+            <option :value="0">关闭</option>
+            <option v-for="minutes in [30, 45, 60]" :key="minutes" :value="minutes">每 {{ minutes }} 分钟</option>
+          </select>
+        </label>
+        <div class="toggle-row calendar-rule">
           <span id="calendar-rule-title">跟随法定放假与调休</span>
-          <input
-            v-model="settings.followHolidayCalendar"
-            type="checkbox"
-            class="switch"
-            role="switch"
-            aria-labelledby="calendar-rule-title"
-          />
+          <input v-model="settings.followHolidayCalendar" type="checkbox" class="switch" role="switch"
+            aria-labelledby="calendar-rule-title" />
         </div>
-        <fieldset class="days-field">
-          <legend>{{ settings.followHolidayCalendar ? "日历未收录时，按以下星期提醒" : "哪些天提醒" }}</legend>
-          <div class="day-buttons">
-            <button
-              v-for="(day, index) in weekdays"
-              :key="day"
-              type="button"
-              :class="{ selected: settings.days[index] }"
-              :aria-pressed="settings.days[index]"
-              :aria-label="`星期${day}`"
-              @click="settings.days[index] = !settings.days[index]"
-            >
-              {{ day }}
-            </button>
-          </div>
-        </fieldset>
-        <div class="divider" />
-        <details class="more-settings"><summary>提醒文案、声音与自启动</summary>
-        <label class="message-label" for="message"
-          >提醒文案<span>{{ settings.message.length }} / 200</span></label
-        ><textarea
-          id="message"
-          v-model="settings.message"
-          maxlength="200"
-          rows="2"
-          required
-          placeholder="写一句想在下班时对自己说的话…"
-        />
-        <div class="settings-toggles">
+        <div class="toggle-row">
+          <span>{{ settings.followHolidayCalendar ? '日历未收录时' : '提醒日期' }}</span>
+          <button type="button" class="days-toggle link" :aria-expanded="daysOpen" @click="daysOpen = !daysOpen">
+            {{ daysSummary }} <Icon name="chevron" :size="14" />
+          </button>
+        </div>
+        <div v-if="daysOpen" class="day-buttons" role="group" aria-label="选择要提醒的星期">
+          <button v-for="(day, index) in weekdays" :key="day" type="button"
+            :aria-pressed="settings.days[index]" :aria-label="`星期${day}`"
+            @click="settings.days[index] = !settings.days[index]">{{ day }}</button>
+        </div>
+        <div v-if="moreOpen" class="more-settings">
+          <label class="message-label" for="message">提醒文案<span>{{ settings.message.length }} / 200</span></label>
+          <textarea id="message" v-model="settings.message" maxlength="200" rows="2" placeholder="写一句想在下班时对自己说的话…" />
           <div class="toggle-row">
-            <span class="option-icon"><Icon name="volume" /></span>
-            <label for="sound">提示音</label>
-            <input
-              id="sound"
-              v-model="settings.sound"
-              type="checkbox"
-              class="switch"
-              role="switch"
-            />
+            <span id="sound-label">提示音</span>
+            <input id="sound" v-model="settings.sound" type="checkbox" class="switch" role="switch" aria-labelledby="sound-label" />
           </div>
           <div class="toggle-row">
-            <span class="option-icon"><Icon name="power" /></span>
-            <label for="autostart">登录后自动启动</label>
-            <input
-              id="autostart"
-              v-model="settings.autostart"
-              type="checkbox"
-              class="switch"
-              role="switch"
-            />
+            <span id="autostart-label">登录后自动启动</span>
+            <input id="autostart" v-model="settings.autostart" type="checkbox" class="switch" role="switch" aria-labelledby="autostart-label" />
           </div>
         </div>
-        </details>
         <div class="form-footer">
-          <span :class="{ unsaved: dirty }"
-            ><span class="tiny-dot" />{{
-              dirty ? "有尚未保存的修改" : "设置仅保存在这台电脑"
-            }}</span
-          ><button class="primary" type="submit" :disabled="busy || !snapshot">
-            <Icon name="check" :size="17" />{{ busy ? "处理中…" : "保存设置" }}
+          <button type="button" class="secondary" :disabled="busy || !connected" @click="test"
+            title="使用已保存的设置测试，提醒显示 15 秒后自动收起"><Icon name="play" :size="14" />测试提醒</button>
+          <small v-if="dirty" class="unsaved">修改未保存</small>
+          <button class="primary" type="submit" :disabled="busy || !snapshot">
+            <Icon name="check" :size="15" />{{ busy ? "处理中…" : "保存设置" }}
           </button>
         </div>
       </form>
 
-      <aside class="sidebar">
-        <section class="preview-card widget-card">
-          <div class="section-heading">
-            <h3>桌面悬浮窗</h3>
-            <Icon name="clock" :size="19" />
+      <aside class="widget-card">
+        <div class="section-heading">
+          <h2 id="widget-title"><Icon name="screen" :size="17" />桌面悬浮窗</h2>
+          <input id="widget-visible" type="checkbox" class="switch" role="switch" aria-labelledby="widget-title"
+            :checked="!!snapshot?.countdownVisible" :disabled="busy || !snapshot" @change="toggleCountdown" />
+        </div>
+        <div class="skin-panel">
+          <div class="live-preview" aria-hidden="true">
+            <div class="float-clock" :data-phase="workClock.state">
+              <div class="float-grip"><CountdownFace :skin="skin" :clock="workClock" :outfit="outfit" /></div>
+            </div>
           </div>
-          <label class="widget-skin">
-            <span>皮肤</span>
-            <select
-              :value="snapshot?.countdownAppearance.skin ?? 'classic'"
-              :disabled="busy || !snapshot"
-              @change="changeAppearance({ skin: ($event.target as HTMLSelectElement).value as CountdownAppearance['skin'] })"
-            >
+          <div class="widget-skin">
+            <select aria-label="皮肤" :value="skin" :disabled="busy || !snapshot"
+              @change="changeAppearance({ skin: ($event.target as HTMLSelectElement).value as CountdownAppearance['skin'] })">
               <option value="classic">极简时钟</option>
               <option value="cat">趴趴猫</option>
               <option value="dog">伯恩山小狗</option>
               <option value="chick">鸡哥</option>
               <option value="dragon">星辰白龙</option>
             </select>
-          </label>
-          <div v-if="snapshot && snapshot.countdownAppearance.skin !== 'classic'" class="toggle-row widget-motion">
-            <label for="widget-motion">悬浮窗动效</label>
-            <input id="widget-motion" class="switch" type="checkbox"
-              :checked="snapshot.countdownAppearance.motion" :disabled="busy"
-              @change="changeAppearance({ motion: ($event.target as HTMLInputElement).checked })" />
+            <button type="button" class="preview-toggle link" :aria-expanded="previewOpen" @click="previewOpen = !previewOpen">
+              {{ previewOpen ? "收起预览" : "预览皮肤" }}
+            </button>
           </div>
-          <div v-if="snapshot && snapshot.countdownAppearance.skin !== 'classic'" class="toggle-row widget-motion">
-            <span id="edge-peek-label" title="拖到屏幕左边或右边，移开鼠标后收起">靠边探头</span>
-            <input id="edge-peek" class="switch" type="checkbox" role="switch" aria-labelledby="edge-peek-label"
-              :checked="snapshot.countdownAppearance.edgePeek" :disabled="busy"
-              @change="changeAppearance({ edgePeek: ($event.target as HTMLInputElement).checked })" />
+        </div>
+        <CountdownPreview v-if="previewOpen" :skin="skin" :today="localToday"
+          :holiday-outfit="!!snapshot?.countdownAppearance.holidayOutfit"
+          :busy="busy" :visible="!!snapshot?.countdownVisible" @challenge="startChallenge" />
+        <template v-if="snapshot && skin !== 'classic'">
+          <div v-for="option in petOptions" :key="option.id" class="toggle-row widget-motion">
+            <span :id="option.id + '-label'" :title="option.hint">{{ option.label }}</span>
+            <input :id="option.id" class="switch" type="checkbox" role="switch" :aria-labelledby="option.id + '-label'"
+              :checked="snapshot.countdownAppearance[option.key]" :disabled="busy"
+              @change="changeAppearance({ [option.key]: ($event.target as HTMLInputElement).checked })" />
           </div>
-          <small v-if="snapshot?.countdownAppearance.edgePeek && snapshot.countdownAppearance.skin !== 'classic'" class="edge-hint">拖到左右边缘后松手，移入展开。</small>
-          <CountdownPreview :skin="snapshot?.countdownAppearance.skin ?? 'classic'"
-            :busy="busy" :visible="!!snapshot?.countdownVisible" @challenge="startChallenge" />
-          <button
-            class="secondary full-width"
-            :disabled="busy || !snapshot"
-            @click="toggleCountdown"
-          >{{ snapshot?.countdownVisible ? '隐藏悬浮窗' : '显示悬浮窗' }}</button>
-        </section>
-
-        <section class="preview-card">
-          <div class="section-heading">
-            <h3>预览下班提醒</h3>
-            <Icon name="bell" :size="19" />
-          </div>
-          <p>提醒显示 15 秒后自动收起。</p>
-          <button
-            class="secondary full-width"
-            :disabled="busy || !connected"
-            @click="test"
-          >
-            <Icon name="play" :size="16" /> 测试提醒</button
-          ><span v-if="dirty" class="test-note">测试使用已保存的设置</span>
-        </section>
+        </template>
+        <div v-else class="clock-help">
+          <p>拖动计时条调整位置，双击打开主界面。</p>
+          <p>切换到桌宠皮肤，可设置动效、靠边探头、节日装扮和对话气泡。</p>
+        </div>
       </aside>
     </div>
     <footer class="page-footer">
-      <span
-        ><Icon name="info" :size="14" />关闭窗口后，提醒仍在托盘中运行。</span
-      ><span>下班啦 <span class="footer-dot">·</span> v{{ appVersion }}</span>
+      <span :class="{ muted: snapshot?.paused || workClock.state === 'dayOff' }">
+        {{ reminderSummary }} · 关闭窗口后仍在托盘运行
+      </span>
+      <span>OFFWORK　v{{ appVersion }}</span>
     </footer>
-    <Transition name="toast"
-      ><div v-if="toast" class="toast-message" role="status">
-        <Icon name="check" :size="18" />{{ toast }}
-      </div></Transition
-    >
+    <Transition name="toast">
+      <div v-if="toast" class="toast-message" role="status"><Icon name="check" :size="18" />{{ toast }}</div>
+    </Transition>
   </main>
 </template>

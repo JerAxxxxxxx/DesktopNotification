@@ -20,6 +20,7 @@ export function lunarDate(date: string) {
       .map(name => name === "感恩节" ? "感恩节（美国）" : name),
     solarTerm: lunar.getJieQi(),
     label: lunar.getDay() === 1 ? month : day,
+    monthDay: month + day,
     full: lunar.getYearInGanZhi() + "年 " + month + day,
   };
 }

@@ -4,6 +4,34 @@ import { getHolidayCountdowns, getRestCountdown } from "../src/holidays.ts";
 
 const at = (value) => new Date(value).getTime();
 
+test("节前七个自然日试装，节日当天恢复，圣诞当天优先休息", async () => {
+  const { outfitOn } = await import("../src/pets.ts");
+  for (const [start, end, theme] of [
+    ["2026-12-18", "2026-12-25", "圣诞节"],
+    ["2027-01-30", "2027-02-06", "春节"],
+    ["2027-06-02", "2027-06-09", "端午节"],
+    ["2027-09-08", "2027-09-15", "中秋节"],
+    ["2027-10-25", "2027-11-01", "万圣节"],
+  ]) {
+    const day = n => new Date(Date.parse(start) + n * 86400000).toISOString().slice(0, 10);
+    assert.equal(outfitOn(day(-1)), undefined);
+    for (let i = 0; i < 7; i++) assert.equal(outfitOn(day(i)), theme);
+    assert.equal(outfitOn(end), undefined);
+  }
+  assert.equal(outfitOn("2026-12-26"), "元旦");
+  assert.equal(outfitOn("2026-12-31"), "元旦");
+  assert.equal(outfitOn("2027-01-01"), undefined);
+});
+
+test("气泡按计时阶段选词，区分临近下班、加班和休息日", async () => {
+  const { petLine } = await import("../src/pets.ts");
+  assert.match(petLine({ state: "soon", value: "00:04:59" }, 0), /收工/);
+  assert.match(petLine({ state: "overtime", value: "01:10:00" }, 0), /一小时/);
+  assert.match(petLine({ state: "dayOff" }, 0), /休息/);
+  assert.notEqual(petLine({ state: "counting", value: "01:30:00" }, 0),
+    petLine({ state: "counting", value: "01:00:00" }, 1));
+});
+
 test("发薪日覆盖短月、跨年、顺延上月工资、补班与未收录年份", async () => {
   const { nextPayday } = await import("../src/holidays.ts");
   const pay = (date, day, rule) => nextPayday(date, day, rule);
@@ -90,9 +118,9 @@ test("五月月历从周一排起，休、班和普通双休互斥", async () =>
 test("农历月初显示月份，春节切年并保留闰月", async () => {
   const { lunarDate } = await import("../src/almanac.ts");
   assert.equal(lunarDate("2027-02-05").full, "丙午年 腊月廿九");
-  assert.deepEqual(lunarDate("2027-02-06"), { label: "正月", full: "丁未年 正月初一", solarTerm: "", festivals: [] });
+  assert.deepEqual(lunarDate("2027-02-06"), { label: "正月", monthDay: "正月初一", full: "丁未年 正月初一", solarTerm: "", festivals: [] });
   assert.equal(lunarDate("2027-02-07").label, "初二");
-  assert.deepEqual(lunarDate("2025-07-25"), { label: "闰六月", full: "乙巳年 闰六月初一", solarTerm: "", festivals: [] });
+  assert.deepEqual(lunarDate("2025-07-25"), { label: "闰六月", monthDay: "闰六月初一", full: "乙巳年 闰六月初一", solarTerm: "", festivals: [] });
 });
 
 test("2027 年只有节气当天返回对应名称（香港天文台公农历对照表）", async () => {

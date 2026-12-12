@@ -93,16 +93,17 @@ type AppState = Mutex<Runtime>;
 
 const COUNTDOWN_WIDTH: f64 = 102.;
 const COUNTDOWN_HEIGHT: f64 = 27.;
-const PET_COUNTDOWN_HEIGHT: f64 = 64.;
-const CHICK_COUNTDOWN_HEIGHT: f64 = 82.;
+const SPEECH_COUNTDOWN_HEIGHT: f64 = 102.;
 const REMINDER_WIDTH: f64 = 320.;
 const REMINDER_HEIGHT: f64 = 164.;
 
-fn countdown_size(skin: CountdownSkin) -> tauri::LogicalSize<f64> {
-    let height = match skin {
+fn countdown_size(appearance: CountdownAppearance) -> tauri::LogicalSize<f64> {
+    let height = match appearance.skin {
         CountdownSkin::Classic => COUNTDOWN_HEIGHT,
-        CountdownSkin::Chick => CHICK_COUNTDOWN_HEIGHT,
-        CountdownSkin::Cat | CountdownSkin::Dog | CountdownSkin::Dragon => PET_COUNTDOWN_HEIGHT,
+        _ if appearance.speech => SPEECH_COUNTDOWN_HEIGHT,
+        CountdownSkin::Chick => 82.,
+        _ if appearance.holiday_outfit => 78.,
+        _ => 64.,
     };
     tauri::LogicalSize::new(COUNTDOWN_WIDTH, height)
 }
@@ -171,15 +172,15 @@ fn set_countdown_appearance(
     let placement = position::capture(&window)
         .map_err(|e| e.to_string())?
         .or_else(|| runtime.countdown_position.clone());
-    let resize = |skin| {
-        let size = countdown_size(skin);
+    let resize = |options| {
+        let size = countdown_size(options);
         window.set_size(size)?;
         position::restore(&window, placement.as_ref(), size)
     };
-    let size_changed = countdown_size(appearance.skin) != countdown_size(previous.skin);
+    let size_changed = countdown_size(appearance) != countdown_size(previous);
     if size_changed {
-        if let Err(error) = resize(appearance.skin) {
-            let _ = resize(previous.skin);
+        if let Err(error) = resize(appearance) {
+            let _ = resize(previous);
             return Err(error.to_string());
         }
     }
@@ -187,7 +188,7 @@ fn set_countdown_appearance(
     if let Err(error) = runtime.persist() {
         runtime.countdown_appearance = previous;
         if size_changed {
-            let _ = resize(previous.skin);
+            let _ = resize(previous);
         }
         return Err(error);
     }
@@ -213,7 +214,7 @@ fn move_countdown(
 ) -> Result<(), String> {
     if window.label() != "countdown"
         || !(0. ..=COUNTDOWN_WIDTH).contains(&x)
-        || !(0. ..=CHICK_COUNTDOWN_HEIGHT).contains(&y)
+        || !(0. ..=SPEECH_COUNTDOWN_HEIGHT).contains(&y)
     {
         return Err("无效的倒计时窗口拖动位置".into());
     }
@@ -656,7 +657,7 @@ pub fn run() {
                 format_args!("程序启动，下班时间 {}", runtime.settings.start_time),
             );
             let countdown_visible = runtime.countdown_visible;
-            let size = countdown_size(runtime.countdown_appearance.skin);
+            let size = countdown_size(runtime.countdown_appearance);
             let placement = runtime.countdown_position.clone();
             app.manage(Mutex::new(runtime));
             app.manage(Mutex::new(ReminderLifetime::default()));

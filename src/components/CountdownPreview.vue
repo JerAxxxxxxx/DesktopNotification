@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
+import { outfitOn, outfits, petLine, speechDuration, type Outfit } from "../pets";
 import { chickMoves, type CountdownAppearance, type PetPlayback } from "../types";
 import type { WorkCountdown } from "../countdown";
 import CountdownFace from "./CountdownFace.vue";
 
-defineProps<{ skin: CountdownAppearance["skin"]; busy: boolean; visible: boolean }>();
+const props = defineProps<{
+  skin: CountdownAppearance["skin"]; busy: boolean; visible: boolean; today: string; holidayOutfit: boolean;
+}>();
 defineEmits<{ challenge: [] }>();
 
 const examples = {
@@ -15,6 +18,21 @@ const examples = {
 
 const phase = ref<keyof typeof examples>("counting");
 const playback = ref<PetPlayback>();
+const tryOn = ref<Outfit | "">("");
+const outfit = computed(() => tryOn.value || (props.holidayOutfit ? outfitOn(props.today) : undefined));
+const speech = ref("");
+let speechTimer: ReturnType<typeof setTimeout>;
+let lineIndex = 0;
+function previewLine() {
+  playback.value = undefined;
+  clearTimeout(speechTimer);
+  speech.value = petLine(examples[phase.value].clock, lineIndex++, outfit.value);
+  speechTimer = setTimeout(() => { speech.value = ""; }, speechDuration);
+}
+watch([phase, tryOn, () => props.skin, playback], () => {
+  speech.value = "";
+}, { flush: "sync" });
+onUnmounted(() => clearTimeout(speechTimer));
 
 function selectPhase(value: keyof typeof examples) {
   phase.value = value;
@@ -28,8 +46,7 @@ function previewCelebration() {
 </script>
 
 <template>
-  <details class="widget-preview">
-    <summary>预览皮肤</summary>
+  <div class="widget-preview">
     <div class="preview-state-buttons" role="group" aria-label="预览计时状态">
       <button v-for="(example, state) in examples" :key="state" type="button"
         :aria-pressed="phase === state" @click="selectPhase(state)">{{ example.label }}</button>
@@ -37,9 +54,17 @@ function previewCelebration() {
     <div class="widget-preview-stage" :data-skin="skin">
       <div class="float-clock" :data-phase="phase">
         <div class="float-grip">
-          <CountdownFace :key="skin" :skin="skin" :clock="examples[phase].clock" :playback="playback" />
+          <CountdownFace :key="skin" :skin="skin" :clock="examples[phase].clock" :playback="playback"
+            :outfit="outfit" :speech="speech" />
         </div>
       </div>
+    </div>
+    <div v-if="skin !== 'classic'" class="widget-skin try-outfit">
+      <select v-model="tryOn" aria-label="试戴节日装扮" @change="playback = undefined">
+        <option value="">跟随设置</option>
+        <option v-for="name in outfits" :key="name" :value="name">{{ name }}</option>
+      </select>
+      <button type="button" class="text-button" @click="previewLine">试说一句</button>
     </div>
     <div v-if="skin === 'chick'" class="preview-state-buttons chick-actions" role="group" aria-label="试播鸡哥动作">
       <button v-for="move in chickMoves" :key="move.action" type="button"
@@ -54,12 +79,11 @@ function previewCelebration() {
       </button>
       <small>按住桌面上的鸡哥，指针进绿区松手。</small>
     </div>
-  </details>
+  </div>
 </template>
 
 <style scoped>
 .widget-preview { margin-top: 8px; }
-.widget-preview summary { cursor: pointer; color: #614479; font-size: 12px; }
 .preview-state-buttons {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -84,7 +108,8 @@ function previewCelebration() {
   border-radius: 7px;
   background: #273043;
 }
-.widget-preview-stage[data-skin="chick"] { height: 96px; }
+.widget-preview-stage:not([data-skin="classic"]) { height: 116px; }
+.try-outfit, .try-outfit button { font-size: 11px; }
 .widget-preview-stage .float-clock {
   position: relative;
   inset: auto;

@@ -9,6 +9,33 @@ const settings = {
 const local = (day, hour, minute, second = 0, ms = 0) =>
   new Date(2026, 10, day, hour, minute, second, ms).getTime();
 
+test("年度进度按保存的排班计算，周五下班才计入，周末不重复计入", async () => {
+  const { workYear } = await import("../src/countdown.ts");
+  const calendar = { ...settings, followHolidayCalendar: true };
+  const before = workYear(calendar, "2026-12-11", false);
+  assert.equal(before.completed, 233);
+  assert.equal(before.remaining, 15);
+  const after = workYear(calendar, "2026-12-11", true);
+  assert.deepEqual(after, { total: 248, completed: 234, remaining: 14, estimated: false });
+  assert.deepEqual(workYear(calendar, "2026-12-12", false), after);
+  assert.equal(workYear(settings, "2026-12-12", false).total, 261);
+});
+
+test("年度进度计入调休和当天临时上班，跨年清零，缺少日历时按星期估算", async () => {
+  const { workYear } = await import("../src/countdown.ts");
+  const calendar = { ...settings, followHolidayCalendar: true };
+  const may = workYear(calendar, "2027-05-08", false);
+  assert.equal(workYear(calendar, "2027-05-08", true).completed, may.completed + 1);
+  const extra = workYear(calendar, "2027-05-09", true, "2027-05-09");
+  assert.equal(extra.total, may.total + 1);
+  assert.equal(extra.completed, may.completed + 2);
+  assert.equal(workYear(calendar, "2027-12-31", true).remaining, 0);
+  const leap = { ...calendar, days: [false, true, false, false, false, false, false] };
+  assert.deepEqual(workYear(leap, "2028-01-01", false),
+    { total: 52, completed: 0, remaining: 52, estimated: true });
+  assert.equal(workYear(leap, "2028-02-29", true).completed, 9);
+});
+
 test("只在实时跨过下班时间时触发到点彩蛋", async () => {
   const { crossedOffworkDate } = await import("../src/countdown.ts");
   assert.equal(crossedOffworkDate(local(18, 17, 59, 59), local(18, 18, 0, 0, 300), "18:00"), "2026-11-18");

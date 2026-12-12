@@ -3,7 +3,8 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { clockCaption, crossedOffworkDate, getWorkCountdown } from "../countdown";
+import { clockCaption, crossedOffworkDate, getWorkCountdown, localDateKey } from "../countdown";
+import { outfitOn, petLine, speechDuration, speechInterval } from "../pets";
 import { chickMoves, type CountdownAppearance, type PetPlayback, type Settings, type Snapshot } from "../types";
 import Icon from "./AppIcon.vue";
 import CountdownFace from "./CountdownFace.vue";
@@ -42,6 +43,27 @@ const challenge = ref(false);
 const chickInteractive = computed(() => !challenge.value && appearance.value?.skin === "chick" && appearance.value.motion);
 const celebratedDays = new Set<string>();
 const clock = computed(() => settings.value && getWorkCountdown(settings.value, now.value, temporaryWorkDate.value));
+const today = computed(() => localDateKey(new Date(now.value)));
+const outfit = computed(() => appearance.value?.holidayOutfit && appearance.value.skin !== "classic"
+  ? outfitOn(today.value) : undefined);
+const speech = ref("");
+const speaker = computed(() => countdownVisible.value && appearance.value?.speech && appearance.value.skin !== "classic"
+  ? appearance.value.skin : undefined);
+let lastSpeech: number | undefined;
+let lineIndex = 0;
+watch([speaker, now], ([skin, time], [previousSkin]) => {
+  if (skin !== previousSkin || (lastSpeech !== undefined && time < lastSpeech)) lastSpeech = undefined;
+  if (!skin || !clock.value || challenge.value) {
+    speech.value = "";
+    return;
+  }
+  if (lastSpeech !== undefined && time - lastSpeech < speechInterval) {
+    if (time - lastSpeech >= speechDuration) speech.value = "";
+    return;
+  }
+  lastSpeech = time;
+  speech.value = petLine(clock.value, lineIndex++, outfit.value);
+});
 const caption = computed(() => {
   if (failed.value) return "悬浮窗操作失败";
   if (!clock.value || !settings.value) return "读取中";
@@ -235,7 +257,7 @@ onUnmounted(() => {
     >
       <span v-if="edge && !challenge" class="peek-head" aria-hidden="true"></span>
       <CountdownFace :clock="clock" :skin="challenge ? 'classic' : appearance?.skin ?? 'classic'" :failed="failed"
-        :playback="playback" />
+        :playback="playback" :outfit="outfit" :speech="speech" />
     </div>
     <ChickCourt v-if="challenge" :now="now" @exit="challenge = false" />
     <button class="float-close" title="隐藏悬浮窗" aria-label="隐藏悬浮窗" @click="hide">
@@ -273,7 +295,7 @@ html.countdown-mode {
   overflow: hidden;
   &[data-edge="right"] { left: auto; }
   &[data-edge="left"] { right: auto; }
-  & .float-pet, & .float-close, & .float-line { display: none; }
+  & .float-pet, & .pet-accessory, & .pet-speech, & .float-close, & .float-line { display: none; }
   & .float-grip { padding: 0 4px 0 0; gap: 3px; }
   &[data-edge="right"] .float-grip { flex-direction: row-reverse; padding: 0 0 0 4px; }
   & .float-time { font-size: 12px; }
