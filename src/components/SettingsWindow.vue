@@ -12,6 +12,7 @@ import WorkYearPanel from "./WorkYearPanel.vue";
 
 import { version as appVersion } from "../../package.json";
 import { getWorkCountdown, localDateKey } from "../countdown";
+import { beijingDate } from "../holidays";
 import { defaultSettings } from "../defaults";
 import type { CountdownAppearance, Snapshot } from "../types";
 
@@ -81,6 +82,7 @@ const nextLabel = computed(() =>
     : "— — : — —",
 );
 const localToday = computed(() => localDateKey(new Date(now.value)));
+const beijingToday = computed(() => beijingDate(now.value));
 const lunarToday = computed(() => lunarDate(localToday.value).monthDay);
 const skin = computed(() => snapshot.value?.countdownAppearance.skin ?? "classic");
 const outfit = computed(() => skin.value !== "classic" && snapshot.value?.countdownAppearance.holidayOutfit
@@ -243,8 +245,8 @@ onUnmounted(() => {
     </section>
 
     <section class="overview" aria-label="日历和年度进度" @keydown.esc="expanded = null">
-      <HolidayPanel :now="now" :expanded="expanded === 'calendar'" @toggle="togglePanel('calendar')" />
-      <PaydayPanel :now="now" :expanded="expanded === 'payday'" @toggle="togglePanel('payday')" />
+      <HolidayPanel :today="beijingToday" :expanded="expanded === 'calendar'" @toggle="togglePanel('calendar')" />
+      <PaydayPanel :today="beijingToday" :expanded="expanded === 'payday'" @toggle="togglePanel('payday')" />
       <WorkYearPanel :today="localToday" :finished="workClock.state === 'overtime'"
         :settings="snapshot?.settings ?? defaultSettings" :temporary-work-date="snapshot?.temporaryWorkDate" />
     </section>

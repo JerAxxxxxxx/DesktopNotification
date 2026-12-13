@@ -1,20 +1,28 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { workYear } from "../countdown";
-import type { Settings } from "../types";
+import { workYear, type Schedule } from "../countdown";
 import Icon from "./AppIcon.vue";
 
 const props = defineProps<{
   today: string;
   finished: boolean;
-  settings: Settings;
+  settings: Schedule;
   temporaryWorkDate?: string | null;
 }>();
-const stats = computed(() => workYear(props.settings, props.today, props.finished, props.temporaryWorkDate));
+// Each snapshot supplies a new settings object even when the weekly schedule is unchanged.
+const schedule = computed<Schedule>((previous) => {
+  const { days, followHolidayCalendar } = props.settings;
+  if (previous && previous.followHolidayCalendar === followHolidayCalendar &&
+      previous.days.length === days.length && days.every((day, i) => day === previous.days[i])) {
+    return previous;
+  }
+  return { days: [...days], followHolidayCalendar };
+});
+const stats = computed(() => workYear(schedule.value, props.today, props.finished, props.temporaryWorkDate));
 const percent = computed(() => stats.value.total ? stats.value.completed / stats.value.total * 100 : 0);
 const rule = computed(() => {
   if (stats.value.estimated) return "法定日历未覆盖全年，未收录日期按已选星期估算";
-  return props.settings.followHolidayCalendar ? "按法定放假与调休计算" : "按已保存的星期安排计算";
+  return schedule.value.followHolidayCalendar ? "按法定放假与调休计算" : "按已保存的星期安排计算";
 });
 </script>
 

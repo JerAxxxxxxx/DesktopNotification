@@ -5,7 +5,7 @@
 ## 从哪里改
 
 - 设置页、提醒卡片和悬浮窗分别在 `src/components/`。下班计时逻辑在 `src/countdown.ts`，节假日数据和日期计算在 `src/holidays.ts`。
-- Rust 调度在 `src-tauri/src/scheduler.rs`，设置模型和读写分别在 `model.rs`、`storage.rs`。窗口、托盘和前后端命令在 `lib.rs`。
+- Rust 调度在 `src-tauri/src/scheduler.rs`，设置模型和读写分别在 `model.rs`、`storage.rs`。`lib.rs` 负责启动、共享状态和托盘。改窗口与悬浮窗命令看 `windows.rs`，改设置与提醒操作看 `commands.rs`，改后台检查与投递看 `reminders.rs`。
 - 更新节假日时，以国务院办公厅公布的放假区间为准，记录通知来源，并验证假期前一天、开始日和结束日。
 
 ## 提交反馈或改动

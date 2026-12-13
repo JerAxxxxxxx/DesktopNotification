@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getHolidayCountdowns, getRestCountdown } from "../src/holidays.ts";
+import { getHolidayCountdowns, getRestCountdown, restCaption } from "../src/holidays.ts";
 
 const at = (value) => new Date(value).getTime();
+
+test("公共日历显示日期和节名，不替个人排班判断是否休息", () => {
+  const caption = date => restCaption(getRestCountdown(at(date)));
+  assert.equal(caption("2027-01-01"), "今天 · 元旦");
+  assert.equal(caption("2027-05-08"), "明天 · 周末");
+  assert.equal(caption("2026-04-27"), "4 天后 · 劳动节");
+});
 
 test("节前七个自然日试装，节日当天恢复，圣诞当天优先休息", async () => {
   const { outfitOn } = await import("../src/pets.ts");

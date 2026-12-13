@@ -1,23 +1,24 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { getHolidayCountdowns, getRestCountdown, holidayYear, firstDate, lastDate, beijingDate, monthCells } from "../holidays";
+import { getHolidayCountdowns, getRestCountdown, restCaption, holidayYear, firstDate, lastDate, monthCells } from "../holidays";
 import { lunarDate, dailyAlmanac } from "../almanac";
 import Icon from "./AppIcon.vue";
 
-const props = defineProps<{ now: number; expanded: boolean }>();
+const props = defineProps<{ today: string; expanded: boolean }>();
 defineEmits<{ toggle: [] }>();
 const tab = ref<"month" | "list">("month");
-const today = computed(() => beijingDate(props.now));
 const picked = ref<string | null>(null);
-const selected = computed(() => picked.value ?? (today.value < firstDate ? firstDate : today.value > lastDate ? lastDate : today.value));
+const selected = computed(() => picked.value ?? (props.today < firstDate ? firstDate : props.today > lastDate ? lastDate : props.today));
 const month = computed(() => selected.value.slice(0, 7));
 const year = computed(() => Number(month.value.slice(0, 4)));
 const cells = computed(() => monthCells(month.value).map(cell => ({ ...cell, lunar: lunarDate(cell.date) })));
 const almanac = computed(() => dailyAlmanac(selected.value));
 const active = computed(() => cells.value.find(cell => cell.date === selected.value)!);
-const selectedRest = computed(() => getRestCountdown(Date.parse(selected.value)));
+const calendarTime = computed(() => Date.parse(props.today));
+const rest = computed(() => getRestCountdown(calendarTime.value));
+const selectedRest = computed(() => selected.value === props.today ? rest.value : getRestCountdown(Date.parse(selected.value)));
 const labels = { work: "工作日", weekend: "普通双休", holiday: "节假日放假", makeup: "调休补班", unknown: "未收录" };
-const holidays = computed(() => getHolidayCountdowns(props.now));
+const holidays = computed(() => getHolidayCountdowns(calendarTime.value));
 
 function changeMonth(delta: number) {
   const first = new Date(month.value + "-01T00:00:00Z");
@@ -25,7 +26,6 @@ function changeMonth(delta: number) {
   picked.value = first.toISOString().slice(0, 10);
 }
 
-const rest = computed(() => getRestCountdown(props.now));
 const weekday = new Intl.DateTimeFormat("zh-CN", { weekday: "short", timeZone: "UTC" });
 
 function shortDate(date: string) {
@@ -39,11 +39,11 @@ function dateRange(start: string, end: string) {
 
 <template>
   <button class="overview-button holiday-summary" type="button" :aria-expanded="expanded"
-    title="休息日倒计时与月历" @click="$emit('toggle')">
+    title="公共日历 · 周末与法定放假安排" @click="$emit('toggle')">
     <span class="overview-icon"><Icon name="calendar" /></span>
     <span v-if="rest">
-      <strong>{{ rest.daysUntil === 0 ? '今天休息' : rest.daysUntil === 1 ? '明天休息' : rest.daysUntil + ' 天后休息' }}</strong>
-      <small>{{ shortDate(rest.date) }} · {{ rest.name === '周末' ? weekday.format(Date.parse(rest.date)) : rest.name }}</small>
+      <strong>{{ restCaption(rest) }}</strong>
+      <small>{{ shortDate(rest.date) }} · {{ weekday.format(Date.parse(rest.date)) }}</small>
     </span>
     <span v-else><strong>查看月历</strong><small>已收录至 {{ holidayYear }} 年</small></span>
     <Icon name="chevron" :size="14" />
@@ -83,9 +83,8 @@ function dateRange(start: string, end: string) {
           <p v-if="active.lunar.festivals.length" class="term-detail">节日 · {{ active.lunar.festivals.join("、") }}</p>
           <strong class="kind-label" :data-kind="active.kind">{{ labels[active.kind] }}</strong>
           <p v-if="active.kind === 'makeup'">{{ active.name }}调休补班</p>
-          <p v-if="active.kind === 'holiday'">{{ active.name }}</p>
-          <div class="next-rest"><span>{{ selectedRest?.daysUntil === 0 ? '当日安排' : '下一次休息' }}</span>
-            <b v-if="selectedRest?.daysUntil === 0">当天休息</b>
+          <div class="next-rest"><span>{{ selectedRest?.daysUntil === 0 ? '公共日历' : '下一次公休' }}</span>
+            <b v-if="selectedRest?.daysUntil === 0">{{ selectedRest.name }}</b>
             <b v-else-if="selectedRest">{{ shortDate(selectedRest.date) }} · {{ weekday.format(Date.parse(selectedRest.date)) }}</b>
             <b v-else>暂无后续安排</b>
           </div>
@@ -114,6 +113,7 @@ function dateRange(start: string, end: string) {
 </template>
 
 <style scoped>
+@media (max-width: 790px) { .holiday-summary strong { font-size: 14px; } }
 .holiday-dates, .holiday-note { font-size: 12px; color: #6e637d; }
 .holiday-list { margin: 0 15px; padding: 0; list-style: none; }
 .holiday-list li {

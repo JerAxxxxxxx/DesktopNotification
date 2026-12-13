@@ -35,7 +35,7 @@ export function crossedOffworkDate(previous: number, now: number, startTime: str
   if (previous < target && now >= target) return localDateKey(date);
 }
 
-type Schedule = Pick<Settings, "days" | "followHolidayCalendar">;
+export type Schedule = Pick<Settings, "days" | "followHolidayCalendar">;
 
 function isWorkday(settings: Schedule, day: Date, date: string, temporaryWorkDate?: string | null) {
   const official = settings.followHolidayCalendar ? officialWorkday(date) : undefined;

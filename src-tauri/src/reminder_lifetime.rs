@@ -88,6 +88,14 @@ impl ReminderLifetime {
         self.active = None;
     }
 
+    pub fn invalidated_by_save(&self, schedule_changed: bool, sedentary_enabled: bool) -> bool {
+        self.card().is_some_and(|card| match card.kind {
+            CardKind::Offwork { .. } => schedule_changed,
+            CardKind::Sedentary => !sedentary_enabled,
+            CardKind::Preview => false,
+        })
+    }
+
     pub fn should_hide(&self, deadline: Instant, now: Instant) -> bool {
         self.active
             .as_ref()
@@ -98,6 +106,21 @@ impl ReminderLifetime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_only_close_cards_whose_actions_are_no_longer_valid() {
+        let settings = Settings::default();
+        let mut lifetime = ReminderLifetime::default();
+        let now = Instant::now();
+        lifetime.show(now, &settings, CardKind::offwork(1080, 64800));
+        assert!(!lifetime.invalidated_by_save(false, false));
+        assert!(lifetime.invalidated_by_save(true, false));
+        lifetime.show(now, &settings, CardKind::Sedentary);
+        assert!(!lifetime.invalidated_by_save(true, true));
+        assert!(lifetime.invalidated_by_save(false, false));
+        lifetime.show(now, &settings, CardKind::Preview);
+        assert!(!lifetime.invalidated_by_save(true, false));
+    }
 
     #[test]
     fn offwork_copy_uses_full_minutes_since_the_configured_end_of_work() {

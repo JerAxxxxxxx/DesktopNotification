@@ -8,6 +8,10 @@ pub struct SedentaryTimer {
 }
 
 impl SedentaryTimer {
+    pub fn enabled_at(now: Clock, schedule: &Schedule, minutes: u16) -> bool {
+        minutes != 0 && schedule.days[now.weekday] && now.second < u32::from(schedule.start) * 60
+    }
+
     pub fn snooze(&mut self, now: Clock) {
         self.due_at = now.timestamp + 5 * 60;
     }
@@ -20,11 +24,7 @@ impl SedentaryTimer {
         desktop_available: impl FnOnce() -> bool,
         deliver: impl FnOnce() -> bool,
     ) {
-        if minutes == 0
-            || !schedule.days[now.weekday]
-            || now.second >= u32::from(schedule.start) * 60
-            || !desktop_available()
-        {
+        if !Self::enabled_at(now, schedule, minutes) || !desktop_available() {
             self.last_check = None;
             return;
         }

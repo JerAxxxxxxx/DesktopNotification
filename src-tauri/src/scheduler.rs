@@ -53,6 +53,21 @@ pub struct Scheduler {
 }
 
 impl Scheduler {
+    pub fn update_schedule(&mut self, old: &Schedule, new: &Schedule, now: Clock) -> bool {
+        // days already includes today's calendar and temporary work overrides.
+        if self.date == Some(now.date)
+            && old.days[now.weekday] == new.days[now.weekday]
+            && old.start == new.start
+            && old.end == new.end
+            && old.interval == new.interval
+        {
+            return false;
+        }
+        self.reconfigure();
+        self.tick(new, now, |_| false);
+        true
+    }
+
     pub fn tick(
         &mut self,
         config: &Schedule,
@@ -138,6 +153,35 @@ mod tests {
             timestamp: i64::from(day) * 86400 + i64::from(second),
             offset: 0,
         }
+    }
+
+    #[test]
+    fn unrelated_saves_leave_the_snooze_and_poll_clock_untouched() {
+        let schedule = Schedule::weekday_evening_fixture();
+        let mut scheduler = Scheduler::default();
+        scheduler.snooze(&schedule, at(1, 0, 18, 3));
+        let mut edited = schedule.clone();
+        edited.days[1] = false;
+        let now = at(1, 0, 18, 5);
+        assert!(!scheduler.update_schedule(&schedule, &edited, now));
+        assert_eq!(scheduler.next, Some(at(1, 0, 18, 13).timestamp));
+        assert_eq!(scheduler.last_clock, Some(at(1, 0, 18, 3).timestamp));
+        edited.interval = 15;
+        assert!(scheduler.update_schedule(&schedule, &edited, now));
+        assert_eq!(scheduler.next, Some(at(1, 0, 18, 18).timestamp));
+        edited.days[0] = false;
+        assert!(scheduler.update_schedule(&schedule, &edited, now));
+        assert_eq!(scheduler.next, None);
+    }
+
+    #[test]
+    fn saving_at_midnight_rolls_over_even_without_setting_changes() {
+        let schedule = Schedule::weekday_evening_fixture();
+        let mut scheduler = Scheduler::default();
+        scheduler.pause(at(1, 0, 20, 0));
+        assert!(scheduler.update_schedule(&schedule, &schedule, at(2, 1, 0, 0)));
+        assert!(!scheduler.paused);
+        assert_eq!(scheduler.next, Some(at(2, 1, 18, 0).timestamp));
     }
 
     #[test]

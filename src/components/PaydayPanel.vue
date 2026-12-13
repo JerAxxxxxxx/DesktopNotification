@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { beijingDate, nextPayday, type PaydayRule } from "../holidays";
+import { nextPayday, type PaydayRule } from "../holidays";
 import Icon from "./AppIcon.vue";
 
-const props = defineProps<{ now: number; expanded: boolean }>();
+const props = defineProps<{ today: string; expanded: boolean }>();
 defineEmits<{ toggle: [] }>();
 const key = "offwork-payday";
 const day = ref(0);
@@ -15,8 +15,7 @@ try {
   if (["fixed", "earlier", "later"].includes(saved?.rule)) rule.value = saved.rule;
 } catch { error.value = "读取发薪设置失败"; }
 
-const today = computed(() => beijingDate(props.now));
-const payday = computed(() => nextPayday(today.value, day.value, rule.value));
+const payday = computed(() => nextPayday(props.today, day.value, rule.value));
 const format = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "short", timeZone: "UTC" });
 function save() {
   try {

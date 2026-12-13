@@ -80,6 +80,11 @@ export function getRestCountdown(now: number) {
   return null;
 }
 
+export function restCaption({ daysUntil, name }: { daysUntil: number; name: string }) {
+  const when = daysUntil === 0 ? "今天" : daysUntil === 1 ? "明天" : `${daysUntil} 天后`;
+  return `${when} · ${name}`;
+}
+
 export function getHolidayCountdowns(now: number) {
   const today = beijingDay(now);
   return calendar
