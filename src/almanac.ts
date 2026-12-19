@@ -1,4 +1,28 @@
-import { Solar } from "lunar-typescript";
+import { Lunar, Solar } from "lunar-typescript";
+import { outfits, type Outfit } from "./pets.ts";
+
+export function festivalDates(year: number) {
+  const lunar = (month: number, day: number) => Lunar.fromYmd(year, month, day).getSolar().toYmd();
+  const festivals: Record<Outfit, string> = {
+    圣诞节: year + "-12-25",
+    春节: lunar(1, 1),
+    端午节: lunar(5, 5),
+    中秋节: lunar(8, 15),
+    万圣节: year + "-11-01",
+    元旦: (year + 1) + "-01-01",
+  };
+  return festivals;
+}
+
+export function outfitOn(date: string): Outfit | undefined {
+  const festivals = festivalDates(Number(date.slice(0, 4)));
+  // Christmas itself takes precedence over the first day of the New Year outfit.
+  if (Object.values(festivals).includes(date)) return;
+  return outfits.find(name => {
+    const days = (Date.parse(festivals[name]) - Date.parse(date)) / 86_400_000;
+    return days > 0 && days <= 7;
+  });
+}
 
 const calendarFestivals = new Set([
   "情人节", "妇女节", "植树节", "愚人节", "青年节", "母亲节", "儿童节", "父亲节",

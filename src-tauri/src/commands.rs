@@ -1,7 +1,7 @@
 use super::{
     AppState,
     model::{Settings, Snapshot, clock},
-    reminder_lifetime::{CardKind, ReminderCard, ReminderLifetime},
+    reminder_lifetime::{CardKind, ReminderLifetime},
     sedentary::SedentaryTimer,
     timing_log,
     windows::{hide_reminder, hide_reminder_if, show_reminder, show_settings},
@@ -150,43 +150,27 @@ pub(super) fn test_reminder(
 }
 
 #[tauri::command]
-pub(super) fn open_settings(app: tauri::AppHandle) {
+pub(super) async fn open_settings(app: tauri::AppHandle) {
     show_settings(&app);
 }
 
-#[tauri::command]
-pub(super) fn get_reminder_card(
-    state: State<'_, Mutex<ReminderLifetime>>,
-) -> Result<Option<ReminderCard>, String> {
-    Ok(state.lock().map_err(|e| e.to_string())?.card().cloned())
-}
-
-#[tauri::command]
-pub(super) fn card_action(app: tauri::AppHandle, id: u32, action: String) -> Result<(), String> {
+pub(super) fn card_action(app: &tauri::AppHandle, id: u32, action: &str) -> Result<(), String> {
     let state = app.state::<Mutex<ReminderLifetime>>();
-    if action == "snoozeSedentary" {
-        let runtime = app.state::<AppState>();
-        let mut runtime = runtime.lock().map_err(|e| e.to_string())?;
-        let current = state
-            .lock()
-            .map_err(|e| e.to_string())?
-            .card()
-            .is_some_and(|card| card.id == id && card.kind == CardKind::Sedentary);
-        if current {
-            runtime.sedentary.snooze(clock());
-            hide_reminder(&app);
-        }
-        return Ok(());
-    }
-    let action = state.lock().map_err(|e| e.to_string())?.action(id, &action);
+    let action = state.lock().map_err(|e| e.to_string())?.action(id, action);
     match action {
-        None => Ok(()),
-        Some("dismiss") => {
-            hide_reminder(&app);
-            Ok(())
+        None => return Ok(()),
+        Some("dismiss") => (),
+        Some("snoozeSedentary") => {
+            app.state::<AppState>()
+                .lock()
+                .map_err(|e| e.to_string())?
+                .sedentary
+                .snooze(clock());
         }
-        Some(action) => change_reminder(&app, action).map(|_| ()),
+        Some(action) => return change_reminder(app, action).map(|_| ()),
     }
+    hide_reminder(app);
+    Ok(())
 }
 
 #[cfg(test)]

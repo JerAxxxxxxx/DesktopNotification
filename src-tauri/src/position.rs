@@ -12,13 +12,24 @@ pub struct Placement {
 }
 
 impl Placement {
+    pub(super) fn monitor_on<'a>(&self, monitors: &'a [Monitor]) -> Option<&'a Monitor> {
+        let name = self.monitor.as_ref()?;
+        monitors.iter().find(|m| m.name() == Some(name))
+    }
+
     pub fn peek_side(&self) -> Option<&'static str> {
         (self.x <= 12.).then_some(if self.right { "right" } else { "left" })
     }
 
-    pub fn snap_if_near(&mut self, w: &WebviewWindow) -> tauri::Result<()> {
+    pub fn snap(&mut self) {
         if self.peek_side().is_some() {
             self.x = 0.;
+        }
+    }
+
+    pub fn snap_if_near(&mut self, w: &WebviewWindow) -> tauri::Result<()> {
+        if self.peek_side().is_some() {
+            self.snap();
             restore(w, Some(self), w.outer_size()?.to_logical(w.scale_factor()?))?;
         }
         Ok(())
@@ -48,18 +59,29 @@ pub fn capture(w: &WebviewWindow) -> tauri::Result<Option<Placement>> {
     let Some(m) = w.current_monitor()? else {
         return Ok(None);
     };
+    Ok(Some(capture_at(
+        &m,
+        w.outer_position()?,
+        w.outer_size()?.to_logical(w.scale_factor()?),
+    )))
+}
+
+pub fn capture_at(
+    m: &Monitor,
+    pos: PhysicalPosition<i32>,
+    size: tauri::LogicalSize<f64>,
+) -> Placement {
     let origin = m.work_area().position;
-    let pos = w.outer_position()?;
-    let (width, height) = extents(&m, w.outer_size()?.to_logical(w.scale_factor()?));
+    let (width, height) = extents(m, size);
     let (right, x) = anchor(f64::from(pos.x - origin.x) / m.scale_factor(), width);
     let (bottom, y) = anchor(f64::from(pos.y - origin.y) / m.scale_factor(), height);
-    Ok(Some(Placement {
+    Placement {
         monitor: m.name().cloned(),
         right,
         bottom,
         x,
         y,
-    }))
+    }
 }
 pub fn restore(
     w: &WebviewWindow,
@@ -67,23 +89,29 @@ pub fn restore(
     size: tauri::LogicalSize<f64>,
 ) -> tauri::Result<()> {
     let monitors = w.available_monitors()?;
-    let remembered = saved
-        .and_then(|p| p.monitor.as_ref())
-        .and_then(|name| monitors.iter().find(|m| m.name() == Some(name)));
+    let remembered = saved.and_then(|p| p.monitor_on(&monitors));
     let primary = w.primary_monitor()?;
     let Some(m) = remembered.or(primary.as_ref()).or(monitors.first()) else {
         return Ok(());
     };
+    w.set_position(coordinates(m, saved, size))
+}
+
+pub fn coordinates(
+    m: &Monitor,
+    saved: Option<&Placement>,
+    size: tauri::LogicalSize<f64>,
+) -> PhysicalPosition<i32> {
     let (width, height) = extents(m, size);
     let (x, y) = saved.map_or(
         (offset(true, 20., width), offset(false, 20., height)),
         |p| (offset(p.right, p.x, width), offset(p.bottom, p.y, height)),
     );
     let origin = m.work_area().position;
-    w.set_position(PhysicalPosition::new(
+    PhysicalPosition::new(
         origin.x + (x * m.scale_factor()).round() as i32,
         origin.y + (y * m.scale_factor()).round() as i32,
-    ))
+    )
 }
 pub fn recover_offscreen(w: &WebviewWindow) -> tauri::Result<()> {
     if !w.is_visible()? {

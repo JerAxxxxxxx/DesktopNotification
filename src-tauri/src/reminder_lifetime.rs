@@ -1,15 +1,9 @@
 use crate::model::Settings;
-use serde::Serialize;
 use std::time::{Duration, Instant};
 
 const VISIBLE_FOR: Duration = Duration::from_secs(15);
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CardKind {
     Offwork { overtime_minutes: u32 },
     Preview,
@@ -24,14 +18,11 @@ impl CardKind {
     }
 }
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ReminderCard {
     pub id: u32,
-    #[serde(flatten)]
     pub kind: CardKind,
-    message: String,
-    interval_minutes: u16,
+    pub message: String,
+    pub interval_minutes: u16,
 }
 
 #[derive(Default)]
@@ -77,11 +68,14 @@ impl ReminderLifetime {
 
     pub fn action<'a>(&self, id: u32, action: &'a str) -> Option<&'a str> {
         let card = self.card().filter(|card| card.id == id)?;
-        Some(if matches!(card.kind, CardKind::Offwork { .. }) {
-            action
-        } else {
-            "dismiss"
-        })
+        match (card.kind, action) {
+            (CardKind::Offwork { .. }, "pause" | "snooze")
+            | (CardKind::Sedentary, "snoozeSedentary") => Some(action),
+            (_, "dismiss") | (CardKind::Preview | CardKind::Sedentary, "pause" | "snooze") => {
+                Some("dismiss")
+            }
+            _ => None,
+        }
     }
 
     pub fn clear(&mut self) {
@@ -106,6 +100,20 @@ impl ReminderLifetime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_live_sedentary_card_can_postpone_a_break() {
+        let mut cards = ReminderLifetime::default();
+        let settings = Settings::default();
+        cards.show(Instant::now(), &settings, CardKind::Sedentary);
+        let id = cards.card().unwrap().id;
+        assert_eq!(cards.action(id, "snoozeSedentary"), Some("snoozeSedentary"));
+        cards.show(Instant::now(), &settings, CardKind::offwork(0, 0));
+        assert_eq!(cards.action(id, "snoozeSedentary"), None);
+        let new_id = cards.card().unwrap().id;
+        assert_eq!(cards.action(new_id, "snoozeSedentary"), None);
+        assert_eq!(cards.action(new_id, "resume"), None);
+    }
 
     #[test]
     fn settings_only_close_cards_whose_actions_are_no_longer_valid() {
@@ -140,9 +148,12 @@ mod tests {
             let kind = CardKind::offwork(start, u32::from(start) * 60 + elapsed);
             lifetime.show(Instant::now(), &settings, kind);
             let card = lifetime.card().unwrap();
-            let payload = serde_json::to_value(card).unwrap();
-            assert_eq!(payload["kind"], "offwork");
-            assert_eq!(payload["overtimeMinutes"], minutes);
+            assert!(
+                card.kind
+                    == CardKind::Offwork {
+                        overtime_minutes: minutes
+                    }
+            );
             assert_eq!(card.message, expected);
             assert_eq!(lifetime.action(card.id, "snooze"), Some("snooze"));
         }

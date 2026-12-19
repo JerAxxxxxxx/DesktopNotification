@@ -56,7 +56,9 @@ npm.cmd run package
 ## 结构
 
 - `src/main.ts`：根据窗口类型加载对应界面。
-- `src/components/`：设置页、提醒卡片、计时悬浮窗和节假日面板。
+- `src/components/` 包含设置页、节假日面板、鸡哥罚球和备用的 WebView2 悬浮窗。
+- `src-tauri/src/widget/` 负责 Windows 原生悬浮窗的计时、绘制和鼠标交互。`src-tauri/widget-data.mjs` 在构建时生成桌宠节日装扮所需的日期数据。
+- `src-tauri/src/native_reminder.rs` 绘制 Windows 原生提醒卡片，`reminder_lifetime.rs` 管理卡片内容、操作和超时。
 - `src/countdown.ts`、`src/holidays.ts`：下班计时和节假日日期计算。
 - `src-tauri/src/scheduler.rs`：可控制时钟的调度状态机及边界测试。
 - `src-tauri/src/storage.rs`：配置的临时文件写入与替换、读写错误处理及测试。

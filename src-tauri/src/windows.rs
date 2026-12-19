@@ -1,8 +1,9 @@
 use super::{
-    AppState,
+    AppState, log_error,
     model::{CountdownAppearance, CountdownSkin, Settings, Snapshot},
-    platform, position,
+    native_reminder, platform, position,
     reminder_lifetime::{CardKind, ReminderLifetime},
+    widget,
 };
 use std::{sync::Mutex, time::Instant};
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -10,10 +11,52 @@ use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 const COUNTDOWN_WIDTH: f64 = 102.;
 const COUNTDOWN_HEIGHT: f64 = 27.;
 const SPEECH_COUNTDOWN_HEIGHT: f64 = 102.;
-const REMINDER_WIDTH: f64 = 320.;
-const REMINDER_HEIGHT: f64 = 164.;
+const SETTINGS_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 
-fn countdown_size(appearance: CountdownAppearance) -> tauri::LogicalSize<f64> {
+#[derive(Default)]
+pub(super) struct SettingsState {
+    hidden_at: Option<Instant>,
+    draft: Option<serde_json::Value>,
+    placement: Option<position::Placement>,
+}
+
+fn set_visible(window: &tauri::WebviewWindow, visible: bool) -> tauri::Result<()> {
+    if visible {
+        window.show()?;
+    } else {
+        window.hide()?;
+    }
+    // Hiding the HWND alone leaves document.visibilityState at "visible".
+
+    #[cfg(windows)]
+    let _ = window.with_webview(move |view| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, ICoreWebView2_19,
+        };
+        use windows_core::Interface;
+        // SAFETY: with_webview supplies the live controller on its owning UI thread.
+        unsafe {
+            let controller = view.controller();
+            let _ = controller.SetIsVisible(visible);
+            // Older runtimes may not support the memory hint.
+            if let Ok(core) = controller
+                .CoreWebView2()
+                .and_then(|core| core.cast::<ICoreWebView2_19>())
+            {
+                let level = if visible {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                } else {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                };
+                let _ = core.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
+    Ok(())
+}
+
+pub(super) fn countdown_size(appearance: CountdownAppearance) -> tauri::LogicalSize<f64> {
     let height = match appearance.skin {
         CountdownSkin::Classic => COUNTDOWN_HEIGHT,
         _ if appearance.speech => SPEECH_COUNTDOWN_HEIGHT,
@@ -24,63 +67,177 @@ fn countdown_size(appearance: CountdownAppearance) -> tauri::LogicalSize<f64> {
     tauri::LogicalSize::new(COUNTDOWN_WIDTH, height)
 }
 
-pub(super) fn create_windows(
-    app: &tauri::App,
+pub(super) fn create_countdown(
+    app: &tauri::AppHandle,
     appearance: CountdownAppearance,
     placement: Option<position::Placement>,
-    countdown_visible: bool,
-) -> tauri::Result<()> {
-    let size = countdown_size(appearance);
-    // Prepare the hidden card during setup so synchronous commands never
-    // create WebViews while the UI thread is servicing IPC.
-    WebviewWindowBuilder::new(
-        app,
-        "reminder",
-        WebviewUrl::App("index.html?view=reminder".into()),
-    )
-    .title("下班啦 · 提醒")
-    .inner_size(REMINDER_WIDTH, REMINDER_HEIGHT)
-    .resizable(false)
-    .decorations(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .focused(false)
-    .visible(false)
-    .build()?;
-
-    let countdown = WebviewWindowBuilder::new(
-        app,
-        "countdown",
-        WebviewUrl::App("index.html?view=countdown".into()),
-    )
-    .title("下班与加班计时")
-    .inner_size(size.width, size.height)
-    .min_inner_size(COUNTDOWN_WIDTH, COUNTDOWN_HEIGHT)
-    .shadow(false)
-    .transparent(true)
-    .background_color(tauri::window::Color(0, 0, 0, 0))
-    .resizable(false)
-    .decorations(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .focused(false)
-    .visible(false)
-    .build()?;
-    // Windows can clamp very small windows during creation. Resize once the HWND exists.
-    countdown.set_size(size)?;
-    position::restore(&countdown, placement.as_ref(), size)?;
-    if countdown_visible {
-        countdown.show()?;
+    challenge: bool,
+) -> Result<(), String> {
+    if !challenge {
+        match widget::show(app, appearance, placement.as_ref()) {
+            Ok(()) => return Ok(()),
+            Err(e) => log_error(app, format!("原生悬浮窗不可用，切换兼容显示：{e}")),
+        }
     }
+    create_web_countdown(app, appearance, placement, challenge).map_err(|e| e.to_string())?;
+    widget::hide();
     Ok(())
 }
 
-pub(super) fn show_settings(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
+pub(super) fn fallback_countdown(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
+    let state = app.state::<AppState>();
+    let runtime = state.lock().map_err(|e| e.to_string())?;
+    let visible = runtime.countdown_visible;
+    let appearance = runtime.countdown_appearance;
+    let placement = runtime.countdown_position.clone();
+    drop(runtime);
+    if !visible || app.get_webview_window("countdown").is_some() {
+        return Err("悬浮窗状态已改变".into());
     }
+    create_web_countdown(app, appearance, placement, false).map_err(|e| e.to_string())
+}
+
+fn create_web_countdown(
+    app: &tauri::AppHandle,
+    appearance: CountdownAppearance,
+    placement: Option<position::Placement>,
+    challenge: bool,
+) -> tauri::Result<tauri::WebviewWindow> {
+    let size = countdown_size(appearance);
+    let url = if challenge {
+        "index.html?view=countdown&challenge=1"
+    } else {
+        "index.html?view=countdown"
+    };
+    let countdown = WebviewWindowBuilder::new(app, "countdown", WebviewUrl::App(url.into()))
+        .title("下班与加班计时")
+        .inner_size(size.width, size.height)
+        .min_inner_size(COUNTDOWN_WIDTH, COUNTDOWN_HEIGHT)
+        .shadow(false)
+        .transparent(true)
+        .background_color(tauri::window::Color(0, 0, 0, 0))
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .visible(false)
+        .build()?;
+    // Windows can clamp very small windows during creation. Resize once the HWND exists.
+    let result = countdown
+        .set_size(size)
+        .and_then(|_| position::restore(&countdown, placement.as_ref(), size))
+        .and_then(|_| set_visible(&countdown, true));
+    if result.is_err() {
+        let _ = countdown.destroy();
+    }
+    result.map(|_| countdown)
+}
+
+fn open_settings(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let window = match app.get_webview_window("main") {
+        Some(window) => window,
+        None => {
+            let window =
+                WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?.build()?;
+            let placement = app
+                .state::<Mutex<SettingsState>>()
+                .lock()
+                .ok()
+                .and_then(|state| state.placement.clone());
+            if let Some(saved) = placement {
+                let size = window.outer_size()?.to_logical(window.scale_factor()?);
+                let _ = position::restore(&window, Some(&saved), size);
+            }
+            window
+        }
+    };
+    set_visible(&window, true)?;
+    if let Ok(mut state) = app.state::<Mutex<SettingsState>>().lock() {
+        state.hidden_at = None;
+    }
+    window.unminimize()?;
+    window.set_focus()
+}
+
+pub(super) fn show_settings(app: &tauri::AppHandle) {
+    if let Err(error) = open_settings(app) {
+        log_error(app, format!("打开设置失败：{error}"));
+    }
+}
+
+pub(super) fn close_settings(window: &tauri::WebviewWindow) {
+    let placement = position::capture(window).ok().flatten();
+    if let Err(error) = set_visible(window, false) {
+        log_error(window.app_handle(), error.to_string());
+    } else if let Ok(mut state) = window.state::<Mutex<SettingsState>>().lock() {
+        state.hidden_at = Some(Instant::now());
+        state.placement = placement;
+    }
+}
+
+pub(super) fn reminder_monitor(app: &tauri::AppHandle) -> tauri::Result<Option<tauri::Monitor>> {
+    if let Some(window) = app.get_webview_window("main")
+        && let Ok(Some(monitor)) = window.current_monitor()
+    {
+        return Ok(Some(monitor));
+    }
+    let placement = app
+        .state::<Mutex<SettingsState>>()
+        .lock()
+        .ok()
+        .and_then(|state| state.placement.clone());
+    if let Some(placement) = placement
+        && let Ok(monitors) = app.available_monitors()
+        && let Some(monitor) = placement.monitor_on(&monitors)
+    {
+        return Ok(Some(monitor.clone()));
+    }
+    app.primary_monitor()
+}
+
+pub(super) fn release_idle_settings(app: &tauri::AppHandle) {
+    let state = app.state::<Mutex<SettingsState>>();
+    let Ok(mut state) = state.lock() else { return };
+    if !state
+        .hidden_at
+        .is_some_and(|since| since.elapsed() >= SETTINGS_GRACE)
+    {
+        return;
+    }
+    state.hidden_at = None;
+    drop(state);
+    if let Some(window) = app.get_webview_window("main")
+        && matches!(window.is_visible(), Ok(false))
+        && let Err(error) = window.destroy()
+    {
+        log_error(app, format!("释放设置窗口失败：{error}"));
+    }
+}
+
+// Unsaved form fields may be incomplete. Never deserialize them as live settings.
+#[tauri::command]
+pub(super) fn get_settings_draft(
+    window: tauri::WebviewWindow,
+    state: State<'_, Mutex<SettingsState>>,
+) -> Result<Option<serde_json::Value>, String> {
+    if window.label() != "main" {
+        return Err("仅设置窗口可访问草稿".into());
+    }
+    Ok(state.lock().map_err(|e| e.to_string())?.draft.clone())
+}
+
+#[tauri::command]
+pub(super) fn set_settings_draft(
+    window: tauri::WebviewWindow,
+    state: State<'_, Mutex<SettingsState>>,
+    draft: Option<serde_json::Value>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("仅设置窗口可访问草稿".into());
+    }
+    state.lock().map_err(|e| e.to_string())?.draft = draft;
+    Ok(())
 }
 
 pub(super) fn hide_reminder(app: &tauri::AppHandle) {
@@ -97,69 +254,155 @@ pub(super) fn hide_reminder_if(
         }
         lifetime.clear();
     }
-    if let Some(window) = app.get_webview_window("reminder") {
-        let _ = window.hide();
-    }
+    native_reminder::hide();
 }
 
 pub(super) fn change_countdown_visibility(
     app: &tauri::AppHandle,
     visible: Option<bool>,
 ) -> Result<(), String> {
-    let window = app
-        .get_webview_window("countdown")
-        .ok_or_else(|| "无法找到倒计时悬浮窗".to_string())?;
+    set_visibility(app, visible, false)
+}
+
+fn set_visibility(
+    app: &tauri::AppHandle,
+    visible: Option<bool>,
+    challenge: bool,
+) -> Result<(), String> {
     let state = app.state::<AppState>();
     let mut runtime = state.lock().map_err(|e| e.to_string())?;
     let previous = runtime.countdown_visible;
     let visible = visible.unwrap_or(!previous);
-    if visible != previous {
-        runtime.countdown_visible = visible;
-        if let Err(error) = runtime.persist() {
-            runtime.countdown_visible = previous;
-            return Err(error);
+    let appearance = runtime.countdown_appearance;
+    if challenge && appearance.skin != CountdownSkin::Chick {
+        return Err("请先选择鸡哥皮肤".into());
+    }
+    if visible == previous {
+        if challenge && visible {
+            let placement = runtime.countdown_position.clone();
+            drop(runtime);
+            if app.get_webview_window("countdown").is_some() {
+                return app
+                    .emit_to("countdown", "start-chick-challenge", ())
+                    .map_err(|e| e.to_string());
+            }
+            return create_countdown(app, appearance, placement, true);
         }
+        return Ok(());
+    }
+    let placement = runtime.countdown_position.clone();
+    runtime.countdown_visible = visible;
+    if let Err(error) = runtime.persist() {
+        runtime.countdown_visible = previous;
+        return Err(error);
     }
     drop(runtime);
-    let shown = if visible {
-        window.show()
+    // WebView creation pumps the window loop. Never hold Runtime across it.
+    let result = if visible {
+        create_countdown(app, appearance, placement, challenge)
     } else {
-        window.hide()
+        widget::hide();
+        app.get_webview_window("countdown")
+            .map_or(Ok(()), |window| window.destroy().map_err(|e| e.to_string()))
     };
-    app.emit("state-changed", ()).map_err(|e| e.to_string())?;
-    shown.map_err(|e| e.to_string())
+    if let Err(error) = result {
+        let mut runtime = state.lock().map_err(|e| e.to_string())?;
+        runtime.countdown_visible = previous;
+        runtime.persist()?;
+        return Err(error.to_string());
+    }
+    app.emit("state-changed", ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub(super) fn set_countdown_visibility(app: tauri::AppHandle, visible: bool) -> Result<(), String> {
-    change_countdown_visibility(&app, Some(visible))
-}
-
-#[tauri::command]
-pub(super) fn set_countdown_appearance(
+pub(super) async fn set_countdown_visibility(
     app: tauri::AppHandle,
-    appearance: CountdownAppearance,
-    state: State<'_, AppState>,
-) -> Result<Snapshot, String> {
-    let mut runtime = state.lock().map_err(|e| e.to_string())?;
-    let previous = runtime.countdown_appearance;
-    let window = app
-        .get_webview_window("countdown")
-        .ok_or("无法找到倒计时悬浮窗")?;
-    let placement = position::capture(&window)
-        .map_err(|e| e.to_string())?
-        .or_else(|| runtime.countdown_position.clone());
-    let resize = |options| {
-        let size = countdown_size(options);
-        window.set_size(size)?;
-        position::restore(&window, placement.as_ref(), size)
-    };
-    let size_changed = countdown_size(appearance) != countdown_size(previous);
-    if size_changed {
-        if let Err(error) = resize(appearance) {
-            let _ = resize(previous);
+    visible: bool,
+    challenge: Option<bool>,
+) -> Result<(), String> {
+    on_ui(app, move |app| {
+        set_visibility(&app, Some(visible), challenge.unwrap_or(false))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn end_challenge(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    if window.label() != "countdown" {
+        return Err("无效的球场窗口".into());
+    }
+    on_ui(app, move |app| {
+        let state = app.state::<AppState>();
+        let runtime = state.lock().map_err(|e| e.to_string())?;
+        if !runtime.countdown_visible {
+            return Ok(());
+        }
+        let appearance = runtime.countdown_appearance;
+        let placement = runtime.countdown_position.clone();
+        drop(runtime);
+        widget::show(&app, appearance, placement.as_ref())?;
+        if let Err(error) = window.destroy() {
+            widget::hide();
             return Err(error.to_string());
         }
+        Ok(())
+    })
+    .await
+}
+
+// WebView creation cannot run in synchronous IPC. Native HWND and Direct2D
+// resources, on the other hand, must always be accessed on the UI thread.
+async fn on_ui<T: Send + 'static>(
+    app: tauri::AppHandle,
+    op: impl FnOnce(tauri::AppHandle) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = tx.try_send(op(handle));
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().await.ok_or("窗口线程已退出")?
+}
+
+#[tauri::command]
+pub(super) async fn set_countdown_appearance(
+    app: tauri::AppHandle,
+    appearance: CountdownAppearance,
+) -> Result<Snapshot, String> {
+    on_ui(app, move |app| apply_appearance(app, appearance)).await
+}
+
+fn apply_appearance(
+    app: tauri::AppHandle,
+    appearance: CountdownAppearance,
+) -> Result<Snapshot, String> {
+    let state = app.state::<AppState>();
+    let mut runtime = state.lock().map_err(|e| e.to_string())?;
+    let previous = runtime.countdown_appearance;
+    let window = app.get_webview_window("countdown");
+    let placement = window
+        .as_ref()
+        .map(position::capture)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .or_else(|| runtime.countdown_position.clone());
+    let resize = |options| {
+        let Some(window) = &window else {
+            return Ok(());
+        };
+        let size = countdown_size(options);
+        window.set_size(size)?;
+        position::restore(window, placement.as_ref(), size)
+    };
+    let size_changed = countdown_size(appearance) != countdown_size(previous);
+    if size_changed && let Err(error) = resize(appearance) {
+        let _ = resize(previous);
+        return Err(error.to_string());
     }
     runtime.countdown_appearance = appearance;
     if let Err(error) = runtime.persist() {
@@ -170,7 +413,14 @@ pub(super) fn set_countdown_appearance(
         return Err(error);
     }
     let snapshot = runtime.snapshot();
+    let refresh_native = runtime.countdown_visible && window.is_none();
     drop(runtime);
+    if refresh_native && let Err(error) = widget::show(&app, appearance, placement.as_ref()) {
+        let mut runtime = state.lock().map_err(|e| e.to_string())?;
+        runtime.countdown_appearance = previous;
+        runtime.persist()?;
+        return Err(error);
+    }
     app.emit("state-changed", ()).map_err(|e| e.to_string())?;
     Ok(snapshot)
 }
@@ -235,33 +485,13 @@ pub(super) fn show_reminder(
     {
         return Err("正式提醒正在显示，请稍后再预览".into());
     }
-    let window = app
-        .get_webview_window("reminder")
-        .ok_or("无法找到提醒窗口")?;
-    let monitor = app
-        .get_webview_window("main")
-        .and_then(|w| w.current_monitor().ok().flatten())
-        .or(window.primary_monitor().map_err(|e| e.to_string())?);
-    if let Some(monitor) = monitor {
-        let scale = monitor.scale_factor();
-        let area = monitor.work_area();
-        let size = &area.size;
-        let pos = &area.position;
-        window
-            .set_position(tauri::PhysicalPosition::new(
-                pos.x + (f64::from(size.width) - (REMINDER_WIDTH + 20.) * scale).max(0.) as i32,
-                pos.y + (f64::from(size.height) - (REMINDER_HEIGHT + 20.) * scale).max(0.) as i32,
-            ))
-            .map_err(|e| e.to_string())?;
-    }
-    window.show().map_err(|e| e.to_string())?;
     let deadline = lifetime.show(Instant::now(), settings, kind);
-    if let Err(error) = app.emit("reminder-shown", lifetime.card()) {
+    if let Err(error) = native_reminder::show(app, lifetime.card().expect("just activated")) {
         lifetime.clear();
-        let _ = window.hide();
-        return Err(error.to_string());
+        return Err(error);
     }
     drop(lifetime);
+    let _ = app.emit("reminder-shown", ());
     schedule_reminder_hide(app, deadline);
     if settings.sound {
         platform::play_sound();

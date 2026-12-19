@@ -1,28 +1,8 @@
-import { Lunar } from "lunar-typescript";
 import type { WorkCountdown } from "./countdown";
 
 // The order matches the six cells in festivals.png.
 export const outfits = ["圣诞节", "春节", "端午节", "中秋节", "万圣节", "元旦"] as const;
 export type Outfit = typeof outfits[number];
-
-export function outfitOn(date: string): Outfit | undefined {
-  const year = Number(date.slice(0, 4));
-  const lunar = (month: number, day: number) => Lunar.fromYmd(year, month, day).getSolar().toYmd();
-  const festivals: Record<Outfit, string> = {
-    圣诞节: year + "-12-25",
-    春节: lunar(1, 1),
-    端午节: lunar(5, 5),
-    中秋节: lunar(8, 15),
-    万圣节: year + "-11-01",
-    元旦: (year + 1) + "-01-01",
-  };
-  // Christmas itself takes precedence over the first day of the New Year outfit.
-  if (Object.values(festivals).includes(date)) return;
-  return outfits.find(name => {
-    const days = (Date.parse(festivals[name]) - Date.parse(date)) / 86_400_000;
-    return days > 0 && days <= 7;
-  });
-}
 
 export const speechDuration = 4000;
 export const speechInterval = 30 * 60_000;

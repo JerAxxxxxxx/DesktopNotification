@@ -1,5 +1,6 @@
 mod commands;
 mod model;
+mod native_reminder;
 mod platform;
 mod position;
 mod reminder_lifetime;
@@ -7,6 +8,9 @@ mod reminders;
 mod scheduler;
 mod sedentary;
 mod storage;
+mod widget;
+#[cfg(feature = "native-preview")]
+pub use widget::render as preview_render;
 mod windows;
 mod work_calendar;
 
@@ -22,7 +26,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 use tauri_plugin_autostart::ManagerExt;
-use windows::{change_countdown_visibility, hide_reminder, show_settings};
+use windows::{change_countdown_visibility, show_settings};
 
 struct Runtime {
     settings: Settings,
@@ -152,14 +156,15 @@ pub fn run() {
             commands::get_snapshot,
             commands::save_settings,
             windows::set_countdown_visibility,
+            windows::end_challenge,
             windows::set_countdown_appearance,
             windows::move_countdown,
             windows::countdown_peek_side,
             commands::reminder_action,
             commands::test_reminder,
             commands::open_settings,
-            commands::card_action,
-            commands::get_reminder_card
+            windows::get_settings_draft,
+            windows::set_settings_draft
         ])
         .setup(|app| {
             let path = app.path().app_data_dir()?.join("settings.json");
@@ -200,7 +205,10 @@ pub fn run() {
             let placement = runtime.countdown_position.clone();
             app.manage(Mutex::new(runtime));
             app.manage(Mutex::new(ReminderLifetime::default()));
-            windows::create_windows(app, appearance, placement, countdown_visible)?;
+            app.manage(Mutex::new(windows::SettingsState::default()));
+            if countdown_visible {
+                windows::create_countdown(app.handle(), appearance, placement, false)?;
+            }
 
             let open = MenuItem::with_id(app, "open", "打开设置", true, None::<&str>)?;
             let toggle = MenuItem::with_id(
@@ -268,15 +276,25 @@ pub fn run() {
                     {
                         log_error(window.app_handle(), error);
                     }
-                } else if window.label() == "reminder" {
-                    hide_reminder(window.app_handle());
-                } else {
-                    let _ = window.hide();
+                } else if let Some(main) = window.get_webview_window("main") {
+                    windows::close_settings(&main);
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("无法启动下班啦");
+        .build(tauri::generate_context!())
+        .expect("无法启动下班啦")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                widget::hide();
+            }
+            // Destroying the last WebView must not stop the tray or the scheduler.
+            if let tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } = event
+            {
+                api.prevent_exit();
+            }
+        });
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 {
   "name": "offwork",
   "private": true,
-  "version": "0.6.23",
+  "version": "0.6.27",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -12,7 +12,8 @@
     "test": "cargo test --manifest-path src-tauri/Cargo.toml",
     "test:countdown": "node --test tests/countdown.test.mjs tests/holidays.test.mjs tests/throws.test.mjs",
     "check": "vue-tsc --noEmit",
-    "package": "tauri build"
+    "package": "tauri build",
+    "build:native-preview": "vue-tsc --noEmit -p src-tauri/examples/native_preview/tsconfig.json && vite build src-tauri/examples/native_preview --config vite.config.ts && cargo build --manifest-path src-tauri/Cargo.toml --locked --release --features native-preview --example native_preview"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

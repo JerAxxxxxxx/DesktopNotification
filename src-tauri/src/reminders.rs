@@ -31,6 +31,10 @@ pub(super) fn start(handle: tauri::AppHandle) {
             if handle
                 .run_on_main_thread(move || {
                     poll_reminders(&app);
+                    super::windows::release_idle_settings(&app);
+                    if check_display {
+                        super::widget::check_display();
+                    }
                     if check_display && let Some(window) = app.get_webview_window("countdown") {
                         let _ = position::recover_offscreen(&window);
                     }

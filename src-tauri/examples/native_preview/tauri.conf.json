@@ -1,0 +1,13 @@
+{
+  "productName": "OFFWORK · 悬浮窗对比",
+  "version": "0.6.25",
+  "identifier": "com.hugo.offwork.nativepreview",
+  "build": { "frontendDist": "dist" },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": { "active": false, "icon": ["../../icons/icon.ico"] }
+}

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
-import { outfitOn, outfits, petLine, speechDuration, type Outfit } from "../pets";
+import { outfits, petLine, speechDuration, type Outfit } from "../pets";
+import { outfitOn } from "../almanac";
 import { chickMoves, type CountdownAppearance, type PetPlayback } from "../types";
 import type { WorkCountdown } from "../countdown";
 import CountdownFace from "./CountdownFace.vue";

@@ -3,8 +3,9 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useVisibleInterval } from "../useVisibleInterval";
 import { clockCaption, crossedOffworkDate, getWorkCountdown, localDateKey } from "../countdown";
-import { outfitOn, petLine, speechDuration, speechInterval } from "../pets";
+import { petLine, speechDuration, speechInterval } from "../pets";
 import { chickMoves, type CountdownAppearance, type PetPlayback, type Settings, type Snapshot } from "../types";
 import Icon from "./AppIcon.vue";
 import CountdownFace from "./CountdownFace.vue";
@@ -44,10 +45,15 @@ const chickInteractive = computed(() => !challenge.value && appearance.value?.sk
 const celebratedDays = new Set<string>();
 const clock = computed(() => settings.value && getWorkCountdown(settings.value, now.value, temporaryWorkDate.value));
 const today = computed(() => localDateKey(new Date(now.value)));
-const outfit = computed(() => appearance.value?.holidayOutfit && appearance.value.skin !== "classic"
-  ? outfitOn(today.value) : undefined);
+// Only a visible pet with holiday outfits needs the lunar calendar.
+const needsOutfit = computed(() => countdownVisible.value && appearance.value?.holidayOutfit && appearance.value.skin !== "classic");
+const outfitOn = ref<typeof import("../almanac").outfitOn>();
+watch(needsOutfit, async (enabled) => {
+  if (enabled && !outfitOn.value) outfitOn.value = (await import("../almanac")).outfitOn;
+});
+const outfit = computed(() => needsOutfit.value ? outfitOn.value?.(today.value) : undefined);
 const speech = ref("");
-const speaker = computed(() => countdownVisible.value && appearance.value?.speech && appearance.value.skin !== "classic"
+const speaker = computed(() => countdownVisible.value && appearance.value?.speech && appearance.value.skin !== "classic" && (!needsOutfit.value || outfitOn.value)
   ? appearance.value.skin : undefined);
 let lastSpeech: number | undefined;
 let lineIndex = 0;
@@ -69,7 +75,6 @@ const caption = computed(() => {
   if (!clock.value || !settings.value) return "读取中";
   return clockCaption(clock.value, settings.value.startTime);
 });
-let ticker: ReturnType<typeof setInterval>;
 let unlisten: UnlistenFn | undefined;
 let stopChallengeListener: UnlistenFn | undefined;
 let dragFrame: number | undefined;
@@ -105,7 +110,8 @@ async function refresh() {
     settings.value = snapshot.settings;
     doubleClickMs = snapshot.doubleClickMs;
     const skinChanged = appearance.value?.skin !== snapshot.countdownAppearance.skin;
-    if (skinChanged || !snapshot.countdownVisible) challenge.value = false;
+    if (challenge.value && skinChanged && snapshot.countdownVisible) void exitChallenge();
+    if (!snapshot.countdownVisible) challenge.value = false;
     if (skinChanged) nextMove.value = 0;
     if (!snapshot.countdownVisible || !snapshot.countdownAppearance.motion || skinChanged) {
       cancelPendingMove();
@@ -192,6 +198,16 @@ async function openSettings() {
   }
 }
 
+async function exitChallenge() {
+  challenge.value = false;
+  try {
+    await invoke("end_challenge");
+  } catch {
+    // Keep the current WebView as a fallback if the native surface cannot return.
+    await refresh();
+  }
+}
+
 async function hide() {
   cancelPendingMove();
   try {
@@ -201,8 +217,9 @@ async function hide() {
   }
 }
 
+useVisibleInterval(() => { now.value = Date.now(); }, 1000);
+
 onMounted(async () => {
-  ticker = setInterval(() => { now.value = Date.now(); }, 1000);
   if (!isTauri()) return;
   try {
     unlisten = await listen("state-changed", refresh);
@@ -218,11 +235,13 @@ onMounted(async () => {
     failed.value = true;
   }
   await refresh();
+  if (new URLSearchParams(location.search).has("challenge") && appearance.value?.skin === "chick") {
+    challenge.value = true;
+  }
 });
 
 onUnmounted(() => {
   cancelPendingMove();
-  clearInterval(ticker);
   clearTimeout(edgeCheck);
   stopMoveListener?.();
   if (dragFrame !== undefined) cancelAnimationFrame(dragFrame);
@@ -259,7 +278,7 @@ onUnmounted(() => {
       <CountdownFace :clock="clock" :skin="challenge ? 'classic' : appearance?.skin ?? 'classic'" :failed="failed"
         :playback="playback" :outfit="outfit" :speech="speech" />
     </div>
-    <ChickCourt v-if="challenge" :now="now" @exit="challenge = false" />
+    <ChickCourt v-if="challenge" :now="now" @exit="exitChallenge" />
     <button class="float-close" title="隐藏悬浮窗" aria-label="隐藏悬浮窗" @click="hide">
       <Icon name="close" :size="12" />
     </button>

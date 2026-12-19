@@ -12,7 +12,7 @@ test("公共日历显示日期和节名，不替个人排班判断是否休息",
 });
 
 test("节前七个自然日试装，节日当天恢复，圣诞当天优先休息", async () => {
-  const { outfitOn } = await import("../src/pets.ts");
+  const { outfitOn } = await import("../src/almanac.ts");
   for (const [start, end, theme] of [
     ["2026-12-18", "2026-12-25", "圣诞节"],
     ["2027-01-30", "2027-02-06", "春节"],

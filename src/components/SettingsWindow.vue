@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import Icon from "./AppIcon.vue";
 import CommuteScene from "./CommuteScene.vue";
 import CountdownFace from "./CountdownFace.vue";
@@ -13,11 +13,11 @@ import WorkYearPanel from "./WorkYearPanel.vue";
 import { version as appVersion } from "../../package.json";
 import { getWorkCountdown, localDateKey } from "../countdown";
 import { beijingDate } from "../holidays";
+import { useVisibleInterval } from "../useVisibleInterval";
 import { defaultSettings } from "../defaults";
 import type { CountdownAppearance, Snapshot } from "../types";
 
-import { lunarDate } from "../almanac";
-import { outfitOn } from "../pets";
+import { lunarDate, outfitOn } from "../almanac";
 
 const connected = isTauri();
 const settings = ref(structuredClone(defaultSettings));
@@ -100,15 +100,17 @@ const today = computed(() => {
   const date = new Date(localToday.value + "T12:00:00");
   return `${date.getMonth() + 1} 月 ${date.getDate()} 日　星期${weekdays[(date.getDay() + 6) % 7]}`;
 });
-let interval: ReturnType<typeof setInterval>;
 let toastTimer: ReturnType<typeof setTimeout>;
 const unlisteners: UnlistenFn[] = [];
 
 async function refresh() {
-  if (!connected) return;
+  if (!connected || document.hidden) return;
   try {
     const data = await invoke<Snapshot>("get_snapshot");
-    if (!snapshot.value) settings.value = structuredClone(data.settings);
+    if (!snapshot.value) {
+      const draft = await invoke<typeof settings.value | null>("get_settings_draft");
+      if (!snapshot.value) settings.value = Object.assign(structuredClone(data.settings), draft);
+    }
     snapshot.value = data;
     readError.value = "";
   } catch (e) {
@@ -174,10 +176,7 @@ async function toggleCountdown() {
 
 async function startChallenge() {
   await run(async () => {
-    if (!snapshot.value?.countdownVisible) {
-      await invoke("set_countdown_visibility", { visible: true });
-    }
-    await emit("start-chick-challenge");
+    await invoke("set_countdown_visibility", { visible: true, challenge: true });
     notify("在桌面悬浮窗投篮，点球场右上角 × 退出");
   });
 }
@@ -191,19 +190,23 @@ async function changeAppearance(patch: Partial<CountdownAppearance>) {
   });
 }
 
+useVisibleInterval(() => { now.value = Date.now(); }, 1000);
+if (connected) {
+  useVisibleInterval(refresh, 5000);
+  watch(settings, () => {
+    if (!snapshot.value) return;
+    void invoke("set_settings_draft", { draft: dirty.value ? settings.value : null })
+      .catch((e) => { error.value = `暂存修改失败：${e}`; });
+  }, { deep: true });
+}
+
 onMounted(async () => {
-  clockInterval = setInterval(() => { now.value = Date.now(); }, 1000);
   if (connected) {
-    interval = setInterval(() => void refresh(), 5000);
-    await refresh();
     unlisteners.push(await listen("state-changed", () => refresh()));
     unlisteners.push(await listen("reminder-shown", () => refresh()));
   }
 });
-let clockInterval: ReturnType<typeof setInterval>;
 onUnmounted(() => {
-  clearInterval(interval);
-  clearInterval(clockInterval);
   clearTimeout(toastTimer);
   unlisteners.forEach((fn) => fn());
 });
