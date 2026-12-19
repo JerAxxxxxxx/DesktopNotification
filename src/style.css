@@ -267,7 +267,12 @@ button svg {
 .form-footer button { padding: 7px 14px; border-radius: 8px; font-size: 12px; font-weight: 600; }
 .form-footer .primary { background: var(--accent); border: 1px solid transparent; }
 .form-footer .secondary { color: #4a475d; border-color: #e4e2ef; }
-.unsaved { color: #915624; font-size: 12px; }
+.form-footer .unsaved { color: #915624; white-space: nowrap; font-size: 12px; }
+.form-footer .unsaved button { padding-inline: 0; }
+.break-status { display: grid; gap: 4px; color: #326f64; font-size: 11px; font-variant-numeric: tabular-nums; text-align: center; }
+.break-track { height: 3px; border-radius: 3px; background: #e1efea; overflow: hidden; }
+.break-track i { display: block; height: 100%; background: #479785; }
+#smart-label small { display: block; margin: 2px 0 6px; font-size: 11px; color: #726c80; }
 .skin-panel {
   display: flex;
   justify-content: space-between;

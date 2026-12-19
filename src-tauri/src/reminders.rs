@@ -98,28 +98,52 @@ fn poll_reminders(app: &tauri::AppHandle) {
         delivery_error = result.err();
         delivery_error.is_none()
     });
-    sedentary.tick(
-        now,
-        &schedule,
-        settings.sedentary_minutes,
-        platform::desktop_available,
-        || {
-            delivery_error = show_reminder(app, settings, CardKind::Sedentary).err();
-            delivery_error.is_none()
-        },
-    );
+    let active =
+        || platform::desktop_available() && (!settings.smart_breaks || !platform::idle_for_break());
+    let wrap = settings.wrap_minutes;
+    if scheduler.wrap_due(&schedule, now, wrap) && platform::desktop_available() {
+        let result = show_reminder(app, settings, CardKind::WrapUp { minutes: wrap });
+        scheduler.wrap_shown = result.is_ok();
+        delivery_error = result.err();
+    }
+    let was_idle = sedentary.idle;
+    let had_deadline = sedentary
+        .deadline(now, &schedule, settings.sedentary_minutes)
+        .is_some();
+    sedentary.tick(now, &schedule, settings.sedentary_minutes, active, || {
+        // A wrap-up card already asks the user to stop what they are doing.
+        if wrap != 0
+            && scheduler.wrap_shown
+            && now.second / 60 + u32::from(wrap) == u32::from(schedule.start)
+        {
+            return true;
+        }
+        delivery_error = show_reminder(app, settings, CardKind::Sedentary).err();
+        delivery_error.is_none()
+    });
+    if was_idle != sedentary.idle
+        || had_deadline
+            != sedentary
+                .deadline(now, &schedule, settings.sedentary_minutes)
+                .is_some()
+    {
+        use tauri::Emitter;
+        let _ = app.emit("state-changed", ());
+    }
     if (
         before.date,
         before.paused,
         before.next,
         before.last_shown,
         before.last_offset,
+        before.wrap_shown,
     ) != (
         scheduler.date,
         scheduler.paused,
         scheduler.next,
         scheduler.last_shown,
         scheduler.last_offset,
+        scheduler.wrap_shown,
     ) && let Err(error) = runtime.persist()
     {
         runtime.warning = Some(error);

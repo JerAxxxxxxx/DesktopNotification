@@ -3,6 +3,8 @@ export interface Settings {
   endTime: string;
   intervalMinutes: number;
   sedentaryMinutes: number;
+  smartBreaks: boolean;
+  wrapMinutes: number;
   days: boolean[];
   followHolidayCalendar: boolean;
   message: string;
@@ -18,6 +20,9 @@ export interface CountdownAppearance {
 }
 
 export interface Snapshot {
+  sedentaryAt: number | null;
+  sedentarySnoozed: boolean;
+  sedentaryIdle: boolean;
   doubleClickMs: number;
   settings: Settings;
   countdownVisible: boolean;

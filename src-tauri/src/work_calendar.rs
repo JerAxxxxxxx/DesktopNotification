@@ -23,17 +23,19 @@ static CALENDAR: LazyLock<WorkCalendar> = LazyLock::new(|| {
         .expect("invalid embedded calendar")
 });
 
+pub fn is_holiday(date: NaiveDate) -> bool {
+    CALENDAR
+        .holidays
+        .iter()
+        .any(|h| h.start <= date && date <= h.end)
+}
+
 pub fn is_workday(settings: &Settings, date: NaiveDate, weekday: usize) -> bool {
     if !settings.follow_holiday_calendar || date < CALENDAR.first_date || date > CALENDAR.last_date
     {
         return settings.days[weekday];
     }
-    CALENDAR.make_up_days.contains_key(&date)
-        || (weekday < 5
-            && !CALENDAR
-                .holidays
-                .iter()
-                .any(|h| h.start <= date && date <= h.end))
+    CALENDAR.make_up_days.contains_key(&date) || (weekday < 5 && !is_holiday(date))
 }
 
 #[cfg(test)]

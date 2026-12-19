@@ -1,5 +1,5 @@
 mod desktop;
-pub(super) use desktop::{check_display, hide, show};
+pub(super) use desktop::{active, check_display, hide, show};
 pub mod render;
 use crate::scheduler::{Clock, Schedule};
 
@@ -8,6 +8,27 @@ include!(concat!(env!("OUT_DIR"), "/widget_dates.rs"));
 
 fn remaining(schedule: &Schedule, now: Clock) -> Option<i32> {
     schedule.days[now.weekday].then_some(i32::from(schedule.start) * 60 - now.second as i32)
+}
+
+fn break_badge(
+    settings: &crate::model::Settings,
+    now: Clock,
+    left: Option<i32>,
+) -> Option<&'static str> {
+    // The countdown already incorporates today's calendar and temporary work override.
+    if now.weekday > 4 || now.second < 12 * 3600 || left? <= 0 {
+        return None;
+    }
+    let mut date = NaiveDate::from_num_days_from_ce_opt(now.date)?;
+    for weekday in now.weekday + 1..=5 {
+        date = date.succ_opt()?;
+        if crate::work_calendar::is_workday(settings, date, weekday)
+            || (weekday == 4 && !crate::work_calendar::is_holiday(date))
+        {
+            return None;
+        }
+    }
+    Some(if now.weekday == 4 { "周五" } else { "节前" })
 }
 
 fn outfit(date: NaiveDate) -> Option<usize> {
@@ -49,6 +70,96 @@ fn phase(remaining: Option<i32>) -> (&'static str, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn holiday_eve_requires_a_holiday_friday_and_no_work_through_saturday() {
+        let mut settings = crate::model::Settings {
+            follow_holiday_calendar: true,
+            ..Default::default()
+        };
+        let noon = |date: &str| {
+            let d = date.parse::<NaiveDate>().unwrap();
+            Clock {
+                date: d.num_days_from_ce(),
+                weekday: d.weekday().num_days_from_monday() as usize,
+                second: 43200,
+                timestamp: 0,
+                offset: 0,
+            }
+        };
+        let thursday = noon("2026-12-31");
+        assert_eq!(break_badge(&settings, thursday, Some(3600)), Some("节前"));
+        assert_eq!(
+            break_badge(&settings, noon("2026-09-30"), Some(1200)),
+            Some("节前")
+        );
+        assert_eq!(
+            break_badge(&settings, noon("2027-02-04"), Some(1)),
+            Some("节前")
+        );
+        assert_eq!(break_badge(&settings, noon("2026-12-30"), Some(1)), None);
+        assert_eq!(break_badge(&settings, noon("2027-06-08"), Some(1)), None);
+        assert_eq!(break_badge(&settings, thursday, None), None);
+        assert_eq!(break_badge(&settings, thursday, Some(0)), None);
+        assert_eq!(
+            break_badge(
+                &settings,
+                Clock {
+                    second: 43199,
+                    ..thursday
+                },
+                Some(1)
+            ),
+            None
+        );
+        settings.follow_holiday_calendar = false;
+        assert_eq!(break_badge(&settings, thursday, Some(1)), None);
+        settings.days[4] = false;
+        assert_eq!(break_badge(&settings, thursday, Some(1)), Some("节前"));
+        assert_eq!(break_badge(&settings, noon("2026-12-24"), Some(1)), None);
+        settings.days[5] = true;
+        assert_eq!(break_badge(&settings, thursday, Some(1)), None);
+    }
+
+    #[test]
+    fn friday_only_before_offwork_and_a_free_saturday() {
+        let mut settings = crate::model::Settings::default();
+        let friday = |date: &str, second| Clock {
+            date: date.parse::<NaiveDate>().unwrap().num_days_from_ce(),
+            weekday: 4,
+            second,
+            timestamp: 0,
+            offset: 0,
+        };
+        let noon = friday("2027-05-07", 43200);
+        assert_eq!(break_badge(&settings, noon, Some(1)), Some("周五"));
+        assert_eq!(break_badge(&settings, noon, None), None);
+        assert_eq!(break_badge(&settings, noon, Some(0)), None);
+        assert_eq!(
+            break_badge(
+                &settings,
+                Clock {
+                    second: 43199,
+                    ..noon
+                },
+                Some(100)
+            ),
+            None
+        );
+        assert_eq!(
+            break_badge(&settings, Clock { weekday: 3, ..noon }, Some(1)),
+            None
+        );
+        settings.follow_holiday_calendar = true;
+        assert_eq!(break_badge(&settings, noon, Some(1)), None);
+        assert_eq!(
+            break_badge(&settings, friday("2027-05-14", 60000), Some(1800)),
+            Some("周五")
+        );
+        settings.follow_holiday_calendar = false;
+        settings.days[5] = true;
+        assert_eq!(break_badge(&settings, noon, Some(1)), None);
+    }
+
     #[test]
     fn countdown_ignores_reminder_cutoff_and_handles_a_new_rest_day() {
         let schedule = Schedule {
@@ -106,12 +217,16 @@ fn phase_boundaries_match_the_compact_widget() {
     }
 }
 
-fn line(seconds: Option<i32>, index: usize, hat: Option<usize>) -> String {
+fn line(seconds: Option<i32>, index: usize, hat: Option<usize>, badge: Option<&str>) -> String {
     let picks: &[&str] = match seconds {
         None => &["今天好好休息", "再睡五分钟", "出去晒晒太阳"],
         Some(..=-7200) => &["很晚啦，早点回", "记得吃点东西"],
         Some(..=-3600) => &["加班满一小时啦", "伸个懒腰吧"],
         Some(..=0) => &["辛苦啦", "我陪你收个尾"],
+        Some(..=1800) if badge == Some("节前") => &["假期倒计时！", "马上就放假啦"],
+        Some(_) if badge == Some("节前") => &["假期去哪玩？", "明天睡个懒觉", "放假在望！"],
+        Some(..=1800) if badge == Some("周五") => &["周末倒计时！", "马上就放假啦"],
+        Some(_) if badge == Some("周五") => &["周末去哪玩？", "明天睡个懒觉", "周五快乐！"],
         Some(..=300) => &["准备收工啦"],
         Some(..=1800) => &["快下班啦", "晚上吃什么呀"],
         _ if index.is_multiple_of(3) && hat.is_some() => {

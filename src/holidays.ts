@@ -31,6 +31,10 @@ function calendarDay(day: number) {
   return { date, kind: "work", name: "工作日" } as const;
 }
 
+export function isHoliday(date: string) {
+  return calendarDay(dayNumber(date)).kind === "holiday";
+}
+
 export function officialWorkday(date: string) {
   const { kind } = calendarDay(dayNumber(date));
   return kind === "unknown" ? undefined : kind === "work" || kind === "makeup";

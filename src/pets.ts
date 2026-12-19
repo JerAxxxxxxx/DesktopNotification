@@ -15,6 +15,16 @@ export function petLine(clock: WorkCountdown, index: number, outfit?: Outfit) {
     if (clock.value >= "01:00:00") return pick("加班满一小时啦", "伸个懒腰吧");
     return pick("辛苦啦", "我陪你收个尾");
   }
+  if (clock.breakBadge === "节前") {
+    return clock.state === "soon"
+      ? pick("假期倒计时！", "马上就放假啦")
+      : pick("假期去哪玩？", "明天睡个懒觉", "放假在望！");
+  }
+  if (clock.breakBadge === "周五") {
+    return clock.state === "soon"
+      ? pick("周末倒计时！", "马上就放假啦")
+      : pick("周末去哪玩？", "明天睡个懒觉", "周五快乐！");
+  }
   if (clock.state === "soon") {
     return clock.value <= "00:05:00" ? "准备收工啦" : pick("快下班啦", "晚上吃什么呀");
   }

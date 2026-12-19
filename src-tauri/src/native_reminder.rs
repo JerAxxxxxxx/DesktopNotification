@@ -1,10 +1,12 @@
 //! Windows reminder card. The tray and scheduler need no browser process.
 use super::{
     commands, log_error,
-    reminder_lifetime::{CardKind, ReminderCard},
+    model::{Settings, clock},
+    reminder_lifetime::{CardKind, ReminderCard, VISIBLE_FOR},
+    scheduler::Schedule,
     windows::{reminder_monitor, show_settings},
 };
-use std::{cell::RefCell, ptr::null_mut};
+use std::{cell::RefCell, ptr::null_mut, time::Instant};
 use windows_sys::{
     Win32::{
         Foundation::*,
@@ -29,6 +31,10 @@ const MESSAGE: i32 = 6;
 const FOOTER: i32 = 7;
 
 struct Popup {
+    deadline: Instant,
+    schedule: Schedule,
+    later: bool,
+    bar: i32,
     hwnd: HWND,
     fonts: [HFONT; 3],
     app: tauri::AppHandle,
@@ -66,13 +72,34 @@ fn win_error() -> String {
     format!("无法显示提醒：{}", std::io::Error::last_os_error())
 }
 
-pub(super) fn show(app: &tauri::AppHandle, card: &ReminderCard) -> Result<(), String> {
+fn accent(kind: CardKind) -> u32 {
+    // COLORREF (BGR). Dark shades preserve contrast with white button text.
+    match kind {
+        CardKind::Sedentary => 0x657522,
+        CardKind::Offwork {
+            overtime_minutes: 0,
+        } => 0x284abd,
+        CardKind::Offwork { .. } => 0x0c6098,
+        CardKind::WrapUp { .. } => 0x4855ac,
+        CardKind::Preview => 0x73665d,
+    }
+}
+
+pub(super) fn show(
+    app: &tauri::AppHandle,
+    card: &ReminderCard,
+    settings: &Settings,
+    deadline: Instant,
+) -> Result<(), String> {
+    let schedule = settings.schedule()?;
+    let defer = card.kind.can_defer(&schedule, clock().second);
     let monitor = reminder_monitor(app)
         .map_err(|e| e.to_string())?
         .ok_or("未找到显示器")?;
     let area = monitor.work_area();
     let px = |n: i32| (f64::from(n) * monitor.scale_factor()).round() as i32;
     let title = match card.kind {
+        CardKind::WrapUp { .. } => "准备收尾啦",
         CardKind::Preview => "测试提醒",
         CardKind::Sedentary => "起来活动一下",
         CardKind::Offwork {
@@ -80,13 +107,18 @@ pub(super) fn show(app: &tauri::AppHandle, card: &ReminderCard) -> Result<(), St
         } => "下班时间到了",
         CardKind::Offwork { .. } => "加班提醒",
     };
-    let (primary, later) = if card.kind == CardKind::Sedentary {
-        ("知道了", "5 分钟后".to_string())
-    } else {
-        (
-            "今天不再提醒",
-            format!("{} 分钟后提醒", card.interval_minutes),
-        )
+    let (primary, later) = match card.kind {
+        CardKind::WrapUp { .. } => ("知道了", None),
+        CardKind::Sedentary if !defer => ("今天辛苦了", None),
+        CardKind::Sedentary => ("知道了", Some("5 分钟后".to_string())),
+        _ => (
+            "暂停今日下班提醒",
+            Some(if defer {
+                format!("{} 分钟后提醒", card.interval_minutes)
+            } else {
+                "知道了".into()
+            }),
+        ),
     };
 
     hide();
@@ -129,6 +161,10 @@ pub(super) fn show(app: &tauri::AppHandle, card: &ReminderCard) -> Result<(), St
             )
         };
         let popup = Popup {
+            schedule,
+            deadline,
+            later: defer,
+            bar: px(3),
             hwnd,
             app: app.clone(),
             id: card.id,
@@ -187,13 +223,21 @@ pub(super) fn show(app: &tauri::AppHandle, card: &ReminderCard) -> Result<(), St
             [13, 39, 294, 48],
             body,
         )?;
-        control(PRIMARY, primary, [13, 94, 145, 32], body)?;
-        control(LATER, &later, [165, 94, 142, 32], body)?;
+        control(
+            PRIMARY,
+            primary,
+            [13, 94, if later.is_some() { 145 } else { 294 }, 32],
+            body,
+        )?;
+        if let Some(label) = later {
+            control(LATER, &label, [165, 94, 142, 32], body)?;
+        }
         if card.kind == CardKind::Preview {
             control(FOOTER, "预览操作仅关闭此卡片", [15, 136, 200, 21], small)?;
         }
         control(SETTINGS, "打开设置  ›", [227, 130, 83, 29], small)?;
         ACTIVE.with(|slot| slot.replace(Some(popup)));
+        SetTimer(hwnd, 1, 100, None);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         if IsWindowVisible(hwnd) == 0 {
             hide();
@@ -205,12 +249,16 @@ pub(super) fn show(app: &tauri::AppHandle, card: &ReminderCard) -> Result<(), St
 
 fn handle_button(hwnd: HWND, button: i32) {
     let active = ACTIVE.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .filter(|p| p.hwnd == hwnd)
-            .map(|p| (p.app.clone(), p.id, p.kind))
+        slot.borrow().as_ref().filter(|p| p.hwnd == hwnd).map(|p| {
+            (
+                p.app.clone(),
+                p.id,
+                p.kind,
+                p.kind.can_defer(&p.schedule, clock().second),
+            )
+        })
     });
-    let Some((app, id, kind)) = active else {
+    let Some((app, id, kind, defer)) = active else {
         return;
     };
     let action = match (button, kind) {
@@ -218,7 +266,8 @@ fn handle_button(hwnd: HWND, button: i32) {
             show_settings(&app);
             return;
         }
-        (CLOSE, _) | (PRIMARY, CardKind::Sedentary) => "dismiss",
+        (CLOSE, _) | (PRIMARY, CardKind::Sedentary | CardKind::WrapUp { .. }) => "dismiss",
+        (LATER, _) if !defer => "dismiss",
         (LATER, CardKind::Sedentary) => "snoozeSedentary",
         (PRIMARY, _) => "pause",
         (LATER, _) => "snooze",
@@ -280,14 +329,72 @@ unsafe extern "system" fn window_proc(
     // duration of the corresponding synchronous control messages.
     unsafe {
         match msg {
+            WM_TIMER if wp == 1 => {
+                let update = ACTIVE.with(|slot| {
+                    let mut guard = slot.try_borrow_mut().ok()?;
+                    let p = guard.as_mut().filter(|p| p.hwnd == hwnd)?;
+                    let expired = p.later && !p.kind.can_defer(&p.schedule, clock().second);
+                    if expired {
+                        p.later = false;
+                    }
+                    Some((p.bar, expired, p.kind))
+                });
+                if let Some((bar, expired, kind)) = update {
+                    let mut rect = RECT::default();
+                    GetClientRect(hwnd, &mut rect);
+                    rect.top = rect.bottom - bar;
+                    InvalidateRect(hwnd, &rect, 0);
+                    if expired {
+                        if kind == CardKind::Sedentary {
+                            ShowWindow(GetDlgItem(hwnd, LATER), SW_HIDE);
+                            SetDlgItemTextW(hwnd, PRIMARY, w!("今天辛苦了"));
+                            let mut bounds = RECT::default();
+                            GetWindowRect(GetDlgItem(hwnd, PRIMARY), &mut bounds);
+                            let mut pos = POINT {
+                                x: bounds.left,
+                                y: bounds.top,
+                            };
+                            ScreenToClient(hwnd, &mut pos);
+                            MoveWindow(
+                                GetDlgItem(hwnd, PRIMARY),
+                                pos.x,
+                                pos.y,
+                                rect.right - 2 * pos.x,
+                                bounds.bottom - bounds.top,
+                                1,
+                            );
+                        } else {
+                            SetDlgItemTextW(hwnd, LATER, w!("知道了"));
+                        }
+                    }
+                }
+                0
+            }
             WM_PAINT => {
                 let result = DefSubclassProc(hwnd, msg, wp, lp);
                 let dc = GetDC(hwnd);
                 if !dc.is_null() {
                     let mut rect = RECT::default();
                     GetClientRect(hwnd, &mut rect);
-                    SetDCBrushColor(dc, 0xeed8e6);
+                    SetDCBrushColor(dc, 0xe4e6ed);
                     FrameRect(dc, &rect, GetStockObject(DC_BRUSH) as HBRUSH);
+                    if let Some((bar, kind, deadline)) = ACTIVE.with(|slot| {
+                        let state = slot.try_borrow().ok()?;
+                        state
+                            .as_ref()
+                            .filter(|p| p.hwnd == hwnd)
+                            .map(|p| (p.bar, p.kind, p.deadline))
+                    }) {
+                        rect.top = rect.bottom - bar;
+                        FillRect(dc, &rect, GetStockObject(DC_BRUSH) as HBRUSH);
+                        let fraction = deadline
+                            .saturating_duration_since(Instant::now())
+                            .as_secs_f32()
+                            / VISIBLE_FOR.as_secs_f32();
+                        rect.right = (rect.right as f32 * fraction.min(1.)).round() as i32;
+                        SetDCBrushColor(dc, accent(kind));
+                        FillRect(dc, &rect, GetStockObject(DC_BRUSH) as HBRUSH);
+                    }
                     ReleaseDC(hwnd, dc);
                 }
                 result
@@ -323,14 +430,21 @@ unsafe extern "system" fn window_proc(
 }
 
 fn draw_button(item: &DRAWITEMSTRUCT) {
+    let tone = ACTIVE
+        .with(|slot| {
+            slot.try_borrow()
+                .ok()
+                .and_then(|state| state.as_ref().map(|p| accent(p.kind)))
+        })
+        .unwrap_or(0x73665d);
     let dc = item.hDC;
     let mut bounds = item.rcItem;
     let pressed = item.itemState & ODS_SELECTED != 0;
     // Win32 COLORREF uses BGR.
     let (fill, ink) = match item.CtlID as i32 {
-        PRIMARY => (if pressed { 0x943f5e } else { 0xb65579 }, 0xffffff),
-        LATER => (if pressed { 0xf3dfe8 } else { 0xfaedf3 }, 0x853956),
-        _ => (if pressed { 0xfaedf3 } else { 0xffffff }, 0x853956),
+        PRIMARY => (if pressed { 0x403737 } else { tone }, 0xffffff),
+        LATER => (if pressed { 0xe6e8ed } else { 0xf4f5f8 }, tone),
+        _ => (if pressed { 0xf4f5f8 } else { 0xffffff }, 0x625958),
     };
     // SAFETY: use only the provided paint DC and restore all selected objects.
     unsafe {

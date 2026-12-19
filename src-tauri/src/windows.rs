@@ -67,6 +67,32 @@ pub(super) fn countdown_size(appearance: CountdownAppearance) -> tauri::LogicalS
     tauri::LogicalSize::new(COUNTDOWN_WIDTH, height)
 }
 
+pub(super) fn restore_countdown(app: &tauri::AppHandle, retry: bool) {
+    let state = app.state::<AppState>();
+    let Ok(runtime) = state.lock() else { return };
+    let (visible, look, pos) = (
+        runtime.countdown_visible,
+        runtime.countdown_appearance,
+        runtime.countdown_position.clone(),
+    );
+    drop(runtime);
+    if visible
+        && !widget::active()
+        && app.get_webview_window("countdown").is_none()
+        && let Err(e) = create_countdown(app, look, pos, false)
+    {
+        log_error(app, format!("悬浮窗启动失败，提醒仍在运行：{e}"));
+        if retry {
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(10));
+                let app = handle.clone();
+                let _ = handle.run_on_main_thread(move || restore_countdown(&app, false));
+            });
+        }
+    }
+}
+
 pub(super) fn create_countdown(
     app: &tauri::AppHandle,
     appearance: CountdownAppearance,
@@ -383,6 +409,9 @@ fn apply_appearance(
     let state = app.state::<AppState>();
     let mut runtime = state.lock().map_err(|e| e.to_string())?;
     let previous = runtime.countdown_appearance;
+    if previous == appearance {
+        return Ok(runtime.snapshot());
+    }
     let window = app.get_webview_window("countdown");
     let placement = window
         .as_ref()
@@ -479,14 +508,20 @@ pub(super) fn show_reminder(
 ) -> Result<(), String> {
     let state = app.state::<Mutex<ReminderLifetime>>();
     let mut lifetime = state.lock().map_err(|e| e.to_string())?;
-    if lifetime
-        .card()
-        .is_some_and(|card| matches!(card.kind, CardKind::Offwork { .. }))
+    if kind == CardKind::Preview
+        && lifetime
+            .card()
+            .is_some_and(|card| card.kind != CardKind::Preview)
     {
         return Err("正式提醒正在显示，请稍后再预览".into());
     }
     let deadline = lifetime.show(Instant::now(), settings, kind);
-    if let Err(error) = native_reminder::show(app, lifetime.card().expect("just activated")) {
+    if let Err(error) = native_reminder::show(
+        app,
+        lifetime.card().expect("just activated"),
+        settings,
+        deadline,
+    ) {
         lifetime.clear();
         return Err(error);
     }

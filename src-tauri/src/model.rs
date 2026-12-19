@@ -11,6 +11,8 @@ pub struct Settings {
     // Configurations predating sedentary reminders keep them disabled.
     #[serde(default)]
     pub sedentary_minutes: u16,
+    pub smart_breaks: bool,
+    pub wrap_minutes: u16,
     pub days: [bool; 7],
     pub follow_holiday_calendar: bool,
     pub message: String,
@@ -25,6 +27,8 @@ impl Default for Settings {
             end_time: "23:00".into(),
             interval_minutes: 10,
             sedentary_minutes: 45,
+            smart_breaks: true,
+            wrap_minutes: 0,
             follow_holiday_calendar: false,
             days: [true, true, true, true, true, false, false],
             message: "今天也辛苦了，收拾一下，准备下班吧。".into(),
@@ -75,6 +79,9 @@ impl Settings {
             days: self.days,
         };
         schedule.validate()?;
+        if !matches!(self.wrap_minutes, 0 | 5 | 10 | 15) || self.wrap_minutes > schedule.start {
+            return Err("收尾提醒请选择同一天内提前 5、10 或 15 分钟".into());
+        }
         Ok(schedule)
     }
 }
@@ -82,6 +89,7 @@ impl Settings {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Daily {
+    pub wrap_shown: bool,
     pub date: Option<i32>,
     pub paused: bool,
     pub next: Option<i64>,
@@ -94,6 +102,7 @@ impl From<&Scheduler> for Daily {
     fn from(s: &Scheduler) -> Self {
         Self {
             date: s.date,
+            wrap_shown: s.wrap_shown,
             paused: s.paused,
             next: s.next,
             last_shown: s.last_shown,
@@ -106,6 +115,7 @@ impl From<&Scheduler> for Daily {
 impl Daily {
     pub fn restore(&self) -> Scheduler {
         Scheduler {
+            wrap_shown: self.wrap_shown,
             date: self.date,
             paused: self.paused,
             next: self.next,
@@ -188,6 +198,9 @@ pub fn clock() -> Clock {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub sedentary_at: Option<i64>,
+    pub sedentary_snoozed: bool,
+    pub sedentary_idle: bool,
     pub double_click_ms: u32,
     pub temporary_work_date: Option<chrono::NaiveDate>,
     pub settings: Settings,
@@ -203,6 +216,22 @@ pub struct Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_configs_get_idle_detection_without_new_alerts() {
+        let mut s: Settings = serde_json::from_str(r#"{"sedentaryMinutes":30}"#).unwrap();
+        assert!(s.smart_breaks);
+        assert_eq!((s.sedentary_minutes, s.wrap_minutes), (30, 0));
+        for minutes in [5, 10, 15] {
+            s.wrap_minutes = minutes;
+            assert!(s.schedule().is_ok());
+        }
+        s.wrap_minutes = 13;
+        assert!(s.schedule().is_err());
+        s.wrap_minutes = 15;
+        s.start_time = "00:10".into();
+        assert!(s.schedule().is_err());
+    }
 
     #[test]
     fn countdown_is_visible_for_old_settings_and_can_stay_hidden() {

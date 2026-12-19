@@ -307,6 +307,7 @@ impl Surface {
 pub(super) struct Frame<'a> {
     pub skin: Skin,
     pub seconds: Option<i32>,
+    pub badge: Option<&'a str>,
     pub hover: bool,
     pub motion: bool,
     pub pressed: bool,
@@ -318,6 +319,7 @@ pub(super) struct Frame<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
+    Idle,
     Celebrate,
     Dribble,
     Dance,
@@ -329,6 +331,7 @@ impl Action {
     pub const MOVES: [Self; 4] = [Self::Dribble, Self::Dance, Self::Rap, Self::Spin];
     pub fn duration_ms(self) -> u32 {
         match self {
+            Self::Idle => 1500,
             Self::Celebrate => 1200,
             Self::Dribble => 2400,
             Self::Dance => 2600,
@@ -343,6 +346,39 @@ mod art;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn break_badges_change_only_the_pet_area() {
+        for (skin, height) in [
+            (Skin::Classic, 27),
+            (Skin::Dog, 64),
+            (Skin::Cat, 78),
+            (Skin::Dragon, 102),
+            (Skin::Chick, 82),
+        ] {
+            let mut canvas = Surface::sized(height, 96).unwrap();
+            let frame = Frame {
+                skin,
+                seconds: Some(1200),
+                ..Default::default()
+            };
+            canvas.paint(&frame).unwrap();
+            let normal = canvas.pixels().to_vec();
+            let bar = (height as usize - 27) * 102 * 4;
+            for badge in ["周五", "节前"] {
+                canvas
+                    .paint(&Frame {
+                        badge: Some(badge),
+                        ..frame
+                    })
+                    .unwrap();
+                assert!(canvas.pixels()[bar..] == normal[bar..]);
+                assert_eq!(
+                    canvas.pixels()[..bar] != normal[..bar],
+                    skin != Skin::Classic
+                );
+            }
+        }
+    }
     #[test]
     fn lost_drawing_resources_repaint_the_same_frame_at_the_same_scale() {
         let mut surface = Surface::sized(102, 120).unwrap();
@@ -408,7 +444,7 @@ mod tests {
             for action in Action::MOVES
                 .into_iter()
                 .filter(|_| skin == Skin::Chick)
-                .chain([Action::Celebrate])
+                .chain([Action::Celebrate, Action::Idle])
             {
                 let mut last = Vec::new();
                 for t in [0.12, 0.45, 0.81] {

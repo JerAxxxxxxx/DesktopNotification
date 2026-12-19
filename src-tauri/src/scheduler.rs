@@ -44,6 +44,7 @@ pub struct Clock {
 
 #[derive(Clone, Debug, Default)]
 pub struct Scheduler {
+    pub wrap_shown: bool,
     pub date: Option<i32>,
     pub paused: bool,
     pub next: Option<i64>,
@@ -53,6 +54,14 @@ pub struct Scheduler {
 }
 
 impl Scheduler {
+    pub fn wrap_due(&self, schedule: &Schedule, now: Clock, minutes: u16) -> bool {
+        minutes != 0
+            && !self.wrap_shown
+            && !self.paused
+            && schedule.days[now.weekday]
+            && now.second / 60 + u32::from(minutes) == u32::from(schedule.start)
+    }
+
     pub fn update_schedule(&mut self, old: &Schedule, new: &Schedule, now: Clock) -> bool {
         // days already includes today's calendar and temporary work overrides.
         if self.date == Some(now.date)
@@ -153,6 +162,30 @@ mod tests {
             timestamp: i64::from(day) * 86400 + i64::from(second),
             offset: 0,
         }
+    }
+
+    #[test]
+    fn wrap_up_fires_once_in_its_minute_and_never_delays_offwork() {
+        let c = Schedule::weekday_evening_fixture();
+        let mut s = Scheduler::default();
+        let now = at(1, 0, 17, 50);
+        s.tick(&c, now, |_| false);
+        assert!(!s.wrap_due(&c, now, 0));
+        assert!(!s.wrap_due(&c, at(1, 0, 17, 49), 10));
+        assert!(!s.wrap_due(&c, at(1, 0, 17, 51), 10));
+        assert!(s.wrap_due(&c, now, 10));
+        s.wrap_shown = true;
+        let mut restored = crate::model::Daily::from(&s).restore();
+        assert!(!restored.wrap_due(&c, now, 10));
+        assert!(restored.tick(&c, at(1, 0, 18, 0), |_| true));
+        let tomorrow = at(2, 1, 17, 50);
+        restored.tick(&c, tomorrow, |_| false);
+        assert!(restored.wrap_due(&c, tomorrow, 10));
+        restored.pause(tomorrow);
+        assert!(!restored.wrap_due(&c, tomorrow, 10));
+        let weekend = at(6, 5, 17, 50);
+        restored.tick(&c, weekend, |_| false);
+        assert!(!restored.wrap_due(&c, weekend, 10));
     }
 
     #[test]

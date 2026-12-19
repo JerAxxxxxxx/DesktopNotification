@@ -73,7 +73,8 @@ watch([speaker, now], ([skin, time], [previousSkin]) => {
 const caption = computed(() => {
   if (failed.value) return "悬浮窗操作失败";
   if (!clock.value || !settings.value) return "读取中";
-  return clockCaption(clock.value, settings.value.startTime);
+  const tomorrowOff = clock.value.breakBadge && appearance.value?.skin !== "classic" && !challenge.value;
+  return clockCaption(clock.value, settings.value.startTime) + (tomorrowOff ? " · 明天休息" : "");
 });
 let unlisten: UnlistenFn | undefined;
 let stopChallengeListener: UnlistenFn | undefined;
@@ -314,7 +315,7 @@ html.countdown-mode {
   overflow: hidden;
   &[data-edge="right"] { left: auto; }
   &[data-edge="left"] { right: auto; }
-  & .float-pet, & .pet-accessory, & .pet-speech, & .float-close, & .float-line { display: none; }
+  & .float-pet, & .pet-accessory, & .pet-speech, & .break-badge, & .float-close, & .float-line { display: none; }
   & .float-grip { padding: 0 4px 0 0; gap: 3px; }
   &[data-edge="right"] .float-grip { flex-direction: row-reverse; padding: 0 0 0 4px; }
   & .float-time { font-size: 12px; }

@@ -88,6 +88,11 @@ impl Runtime {
             "scheduled"
         };
         Snapshot {
+            sedentary_at: self
+                .sedentary
+                .deadline(now, schedule, self.settings.sedentary_minutes),
+            sedentary_idle: self.sedentary.idle,
+            sedentary_snoozed: self.sedentary.snoozed,
             double_click_ms: platform::double_click_ms(),
             temporary_work_date: self.temporary_work_date,
             settings: self.settings.clone(),
@@ -182,7 +187,17 @@ pub fn run() {
                 warning,
             };
             match app.autolaunch().is_enabled() {
-                Ok(enabled) => runtime.settings.autostart = enabled,
+                Ok(enabled) => {
+                    if enabled
+                        && runtime.settings.autostart
+                        && !cfg!(debug_assertions)
+                        && app.config().identifier == "com.hugo.offwork"
+                        && let Err(error) = platform::repair_autostart(&app.package_info().name)
+                    {
+                        runtime.warning = Some(error);
+                    }
+                    runtime.settings.autostart = enabled;
+                }
                 Err(error) => runtime.warning = Some(format!("无法读取自动启动状态：{error}")),
             }
             let now = clock();
@@ -200,15 +215,9 @@ pub fn run() {
                 &runtime.path,
                 format_args!("程序启动，下班时间 {}", runtime.settings.start_time),
             );
-            let appearance = runtime.countdown_appearance;
-            let countdown_visible = runtime.countdown_visible;
-            let placement = runtime.countdown_position.clone();
             app.manage(Mutex::new(runtime));
             app.manage(Mutex::new(ReminderLifetime::default()));
             app.manage(Mutex::new(windows::SettingsState::default()));
-            if countdown_visible {
-                windows::create_countdown(app.handle(), appearance, placement, false)?;
-            }
 
             let open = MenuItem::with_id(app, "open", "打开设置", true, None::<&str>)?;
             let toggle = MenuItem::with_id(
@@ -219,8 +228,8 @@ pub fn run() {
                 None::<&str>,
             )?;
             let test = MenuItem::with_id(app, "test", "测试提醒", true, None::<&str>)?;
-            let pause = MenuItem::with_id(app, "pause", "今天不再提醒", true, None::<&str>)?;
-            let resume = MenuItem::with_id(app, "resume", "恢复今日提醒", true, None::<&str>)?;
+            let pause = MenuItem::with_id(app, "pause", "暂停今日下班提醒", true, None::<&str>)?;
+            let resume = MenuItem::with_id(app, "resume", "恢复下班提醒", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出下班啦", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &toggle, &test, &pause, &resume, &quit])?;
             TrayIconBuilder::new()
@@ -261,10 +270,11 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
+            reminders::start(app.handle().clone());
+            windows::restore_countdown(app.handle(), true);
             if !std::env::args().any(|arg| arg == "--autostart") {
                 show_settings(app.handle());
             }
-            reminders::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {

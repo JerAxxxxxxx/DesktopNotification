@@ -16,21 +16,14 @@ pub(super) fn get_snapshot(state: State<'_, AppState>) -> Result<Snapshot, Strin
     Ok(runtime.snapshot())
 }
 
-// An enabled portable EXE may have moved. Refresh its path on save, but
-// a Windows policy that blocks this refresh need not block reminder edits.
+// Startup path repair is handled at launch. Never change Windows login
+// preferences as a side effect of editing an unrelated reminder.
 fn autostart_for_save(
     previous: bool,
     requested: bool,
     apply: impl FnOnce() -> Result<bool, String>,
-) -> Result<(Option<bool>, Option<String>), String> {
-    if !previous && !requested {
-        return Ok((None, None));
-    }
-    match apply() {
-        Ok(old) => Ok((Some(old), None)),
-        Err(error) if previous == requested => Ok((None, Some(error))),
-        Err(error) => Err(error),
-    }
+) -> Result<Option<bool>, String> {
+    (previous != requested).then(apply).transpose()
 }
 
 #[tauri::command]
@@ -45,7 +38,7 @@ pub(super) fn save_settings(
     let previous_schedule = runtime.schedule_at(now)?;
     let previous_settings = runtime.settings.clone();
     let previous_scheduler = runtime.scheduler.clone();
-    let (rollback_autostart, warning) =
+    let rollback_autostart =
         autostart_for_save(previous_settings.autostart, settings.autostart, || {
             let manager = app.autolaunch();
             let old = manager
@@ -83,7 +76,7 @@ pub(super) fn save_settings(
         &runtime.path,
         format_args!("设置已保存，下班时间 {}", runtime.settings.start_time),
     );
-    runtime.warning = warning;
+    runtime.warning = None;
     let snapshot = runtime.snapshot_at(now, &schedule);
     drop(runtime);
     let sedentary_enabled =
@@ -130,7 +123,9 @@ pub(super) fn change_reminder(app: &tauri::AppHandle, action: &str) -> Result<Sn
     timing_log(&runtime.path, format_args!("提醒操作 {action}"));
     let snapshot = runtime.snapshot();
     drop(runtime);
-    hide_reminder(app);
+    hide_reminder_if(app, |cards| {
+        action == "cancel_work_today" || cards.card().is_none_or(|c| c.kind != CardKind::Sedentary)
+    });
     app.emit("state-changed", ()).map_err(|e| e.to_string())?;
     Ok(snapshot)
 }
@@ -166,6 +161,7 @@ pub(super) fn card_action(app: &tauri::AppHandle, id: u32, action: &str) -> Resu
                 .map_err(|e| e.to_string())?
                 .sedentary
                 .snooze(clock());
+            let _ = app.emit("state-changed", ());
         }
         Some(action) => return change_reminder(app, action).map(|_| ()),
     }
@@ -182,16 +178,16 @@ mod tests {
         let denied = || Err("启动项受限".to_owned());
         assert_eq!(
             autostart_for_save(false, false, || panic!("unexpected registry access")).unwrap(),
-            (None, None)
+            None
         );
         assert_eq!(
-            autostart_for_save(true, true, denied).unwrap(),
-            (None, Some("启动项受限".to_owned()))
+            autostart_for_save(true, true, || panic!("unexpected login entry rewrite")).unwrap(),
+            None
         );
         assert!(autostart_for_save(false, true, denied).is_err());
         assert!(autostart_for_save(true, false, denied).is_err());
         assert_eq!(
-            autostart_for_save(false, true, || Ok(false)).unwrap().0,
+            autostart_for_save(false, true, || Ok(false)).unwrap(),
             Some(false)
         );
     }

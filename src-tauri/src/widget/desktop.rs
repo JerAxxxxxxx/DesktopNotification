@@ -1,6 +1,6 @@
 //! One native HWND on Tauri's UI thread. No secondary message loop or worker process.
 use super::{
-    caption, line, outfit, remaining,
+    break_badge, caption, line, outfit, remaining,
     render::{Action, Frame, Surface},
 };
 use crate::{
@@ -56,10 +56,12 @@ struct Widget {
     click: Option<(Instant, i32, i32)>,
     motion: bool,
     next_move: usize,
+    next_idle: Instant,
     animation: Option<(Action, Instant)>,
     previous: Option<(i32, i32, i64)>,
     celebrated: Option<i32>,
     seconds: Option<i32>,
+    badge: Option<&'static str>,
     hat: Option<usize>,
     speech: Option<(Instant, String)>,
     line_index: usize,
@@ -74,6 +76,15 @@ impl Drop for Widget {
         }
     }
 }
+fn next_idle() -> Instant {
+    let jitter = chrono::Local::now().timestamp_subsec_nanos() % 421;
+    Instant::now() + Duration::from_secs(300 + u64::from(jitter))
+}
+
+pub(crate) fn active() -> bool {
+    ACTIVE.with(|slot| slot.try_borrow().map_or(true, |w| w.is_some()))
+}
+
 pub(crate) fn hide() {
     let old = ACTIVE.with(|slot| slot.take());
     drop(old);
@@ -107,6 +118,50 @@ pub(crate) fn show(
         .ok_or("无法定位屏幕")?;
     let size = windows::countdown_size(look);
     let pos = position::coordinates(m, saved, size);
+    // Reuse the same HWND and interaction state for edits to this pet.
+    let updated = ACTIVE.with(|slot| -> Result<bool, String> {
+        let mut state = slot.try_borrow_mut().map_err(|e| e.to_string())?;
+        let Some(w) = state.as_mut().filter(|w| w.look.skin == look.skin) else {
+            return Ok(false);
+        };
+        if w.surface.logical_height != size.height as u32 {
+            let surface =
+                Surface::sized(size.height as u32, w.surface.dpi).map_err(|e| e.to_string())?;
+            // SAFETY: keep the same edge anchor and z-order on the owning UI thread.
+            if unsafe {
+                SetWindowPos(
+                    w.hwnd,
+                    null_mut(),
+                    pos.x,
+                    pos.y,
+                    surface.width,
+                    surface.height,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+            } == 0
+            {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            w.surface = surface;
+        }
+        w.look = look;
+        if !look.motion {
+            w.animation = None;
+            w.click = None;
+        }
+        if !look.speech {
+            w.speech = None;
+        }
+        w.previous = None;
+        // SAFETY: release the widget borrow before the next draw.
+        unsafe {
+            PostMessageW(w.hwnd, REDRAW, 0, 0);
+        }
+        Ok(true)
+    })?;
+    if updated {
+        return Ok(());
+    }
     let surface = Surface::sized(size.height as u32, (96. * m.scale_factor()).round() as u32)
         .map_err(|e| e.to_string())?;
     // SAFETY: calls occur on the window thread, handles are owned by Widget.
@@ -156,10 +211,12 @@ pub(crate) fn show(
             click: None,
             motion: motion_enabled(),
             next_move: 0,
+            next_idle: next_idle(),
             animation: None,
             previous: None,
             celebrated: None,
             seconds: None,
+            badge: None,
             hat: None,
             speech: None,
             line_index: 0,
@@ -229,6 +286,9 @@ impl Widget {
             return;
         }
         let mut text = caption(start, self.seconds);
+        if self.badge.is_some() {
+            text.push_str(" · 明天休息");
+        }
         if self.motion && self.look.motion && self.look.skin == Skin::Chick {
             let next = ["胯下运球", "背带裤舞", "唱跳 Rap", "指尖转球"][self.next_move];
             text.push_str(&format!(" · 单击播放{next}"));
@@ -274,9 +334,12 @@ impl Widget {
         let Ok(schedule) = runtime.schedule_at(now) else {
             return;
         };
-        drop(runtime);
         let start = i32::from(schedule.start) * 60;
         self.seconds = remaining(&schedule, now);
+        if self.look.skin != Skin::Classic {
+            self.badge = break_badge(&runtime.settings, now, self.seconds);
+        }
+        drop(runtime);
         self.update_tip(schedule.start);
         if self.previous.is_none_or(|(day, _, _)| day != now.date) {
             self.hat = if self.look.holiday_outfit {
@@ -299,6 +362,20 @@ impl Widget {
             self.click = None;
         }
         self.previous = Some((now.date, now.second as i32, now.timestamp));
+        if Instant::now() >= self.next_idle {
+            self.next_idle = next_idle();
+            if self.look.skin != Skin::Classic
+                && self.look.motion
+                && self.motion
+                && self.animation.is_none()
+                && self.click.is_none()
+                && !self.hover
+                && self.grip.is_none()
+                && !(self.look.edge_peek && self.edge.is_some())
+            {
+                self.animation = Some((Action::Idle, Instant::now()));
+            }
+        }
         if self.look.skin != Skin::Classic
             && self.look.speech
             && self
@@ -308,7 +385,7 @@ impl Widget {
         {
             self.speech = Some((
                 Instant::now(),
-                line(self.seconds, self.line_index, self.hat),
+                line(self.seconds, self.line_index, self.hat, self.badge),
             ));
             self.line_index += 1;
         }
@@ -347,6 +424,7 @@ impl Widget {
         let frame = Frame {
             skin: self.look.skin,
             seconds: self.seconds,
+            badge: self.badge,
             hover: self.hover,
             motion: self.look.motion && self.motion,
             pressed: self.grip.is_some() && self.look.motion && self.motion,
@@ -408,6 +486,14 @@ impl Widget {
         runtime.persist()
     }
     fn play(&mut self) {
+        if self.motion
+            && self.look.motion
+            && matches!(self.look.skin, Skin::Cat | Skin::Dog | Skin::Dragon)
+            && !matches!(self.animation, Some((Action::Celebrate, _)))
+        {
+            self.animation = Some((Action::Idle, Instant::now()));
+            self.next_idle = next_idle();
+        }
         if self.motion
             && self.look.motion
             && self.look.skin == Skin::Chick

@@ -99,6 +99,7 @@ onUnmounted(() => clearTimeout(stopTimer));
   <template v-else-if="petImage">
     <img :src="petImage" class="float-pet" alt="" draggable="false" />
     <span v-if="accessory" class="pet-accessory" :data-outfit="outfit" :style="accessory" aria-hidden="true" />
+    <span v-if="clock?.breakBadge" class="break-badge" aria-hidden="true">{{ clock.breakBadge }}</span>
     <span v-if="speech" class="pet-speech" :style="{ bottom: bubbleBottom }">{{ speech }}</span>
   </template>
   <span class="float-line" aria-hidden="true"></span>
@@ -149,6 +150,43 @@ onUnmounted(() => clearTimeout(stopTimer));
   aspect-ratio: 1;
   background: url("../assets/countdown/festivals.png") no-repeat 0 0 / 600% 100%;
   transform: translateX(-50%) rotate(-7deg);
+}
+.break-badge {
+  position: absolute;
+  right: 0;
+  bottom: 46px;
+  width: 29px;
+  height: 16px;
+  box-sizing: border-box;
+  text-align: center;
+  border-radius: 6px;
+  border: 1px solid #b86d32;
+  background: #ffe6a3;
+  color: #713819;
+  font: 11px/14px "Microsoft YaHei UI", sans-serif;
+  pointer-events: none;
+}
+.break-badge::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  bottom: -3px;
+  width: 4px;
+  height: 4px;
+  background: inherit;
+  border: solid #b86d32;
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+}
+.float-clock[data-phase="soon"] .break-badge::before {
+  content: "";
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  top: 19px;
+  right: 4px;
+  background: #ffc052;
+  box-shadow: -2px 0 #ffc052, 2px 0 #ffc052, 0 -2px #ffc052, 0 2px #ffc052, -8px 4px #ed883c;
 }
 .pet-speech {
   position: absolute;

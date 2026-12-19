@@ -1,16 +1,28 @@
 use crate::model::Settings;
 use std::time::{Duration, Instant};
 
-const VISIBLE_FOR: Duration = Duration::from_secs(15);
+pub const VISIBLE_FOR: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CardKind {
+    WrapUp { minutes: u16 },
     Offwork { overtime_minutes: u32 },
     Preview,
     Sedentary,
 }
 
 impl CardKind {
+    pub fn can_defer(self, schedule: &crate::scheduler::Schedule, second: u32) -> bool {
+        match self {
+            Self::Sedentary => second + 300 < u32::from(schedule.start) * 60,
+            Self::Offwork { .. } => {
+                second + u32::from(schedule.interval) * 60 < u32::from(schedule.end) * 60
+            }
+            Self::Preview => true,
+            Self::WrapUp { .. } => false,
+        }
+    }
+
     pub fn offwork(start_minute: u16, second_of_day: u32) -> Self {
         Self::Offwork {
             overtime_minutes: (second_of_day / 60).saturating_sub(u32::from(start_minute)),
@@ -41,6 +53,9 @@ impl ReminderLifetime {
                 id: self.sequence,
                 kind,
                 message: match kind {
+                    CardKind::WrapUp { minutes } => {
+                        format!("还有 {minutes} 分钟下班，记得保存文件、提交代码，整理明天的待办。")
+                    }
                     CardKind::Sedentary => "休息一下，起来走两步吧。".into(),
                     CardKind::Preview
                     | CardKind::Offwork {
@@ -84,7 +99,7 @@ impl ReminderLifetime {
 
     pub fn invalidated_by_save(&self, schedule_changed: bool, sedentary_enabled: bool) -> bool {
         self.card().is_some_and(|card| match card.kind {
-            CardKind::Offwork { .. } => schedule_changed,
+            CardKind::Offwork { .. } | CardKind::WrapUp { .. } => schedule_changed,
             CardKind::Sedentary => !sedentary_enabled,
             CardKind::Preview => false,
         })
@@ -100,6 +115,32 @@ impl ReminderLifetime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrap_up_has_no_pause_or_snooze_side_effects() {
+        let mut cards = ReminderLifetime::default();
+        cards.show(
+            Instant::now(),
+            &Settings::default(),
+            CardKind::WrapUp { minutes: 10 },
+        );
+        let card = cards.card().unwrap();
+        assert!(card.message.contains("10 分钟"));
+        assert_eq!(cards.action(card.id, "snooze"), None);
+        assert_eq!(cards.action(card.id, "pause"), None);
+        assert_eq!(cards.action(card.id, "dismiss"), Some("dismiss"));
+    }
+
+    #[test]
+    fn later_is_not_offered_at_or_beyond_cutoff() {
+        let c = Settings::default().schedule().unwrap();
+        let off = CardKind::offwork(1110, 82000);
+        assert!(off.can_defer(&c, 22 * 3600 + 49 * 60 + 59));
+        assert!(!off.can_defer(&c, 22 * 3600 + 50 * 60));
+        assert!(CardKind::Sedentary.can_defer(&c, 18 * 3600 + 24 * 60 + 59));
+        assert!(!CardKind::Sedentary.can_defer(&c, 18 * 3600 + 25 * 60));
+        assert!(!CardKind::WrapUp { minutes: 10 }.can_defer(&c, 0));
+    }
 
     #[test]
     fn only_the_live_sedentary_card_can_postpone_a_break() {

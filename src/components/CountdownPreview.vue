@@ -13,11 +13,18 @@ defineEmits<{ challenge: [] }>();
 
 const examples = {
   counting: { label: "平时", clock: { state: "counting", value: "00:54:08" } },
+  friday: { label: "周五", clock: { state: "soon", value: "00:12:08", breakBadge: "周五" } },
+  holidayEve: { label: "节前", clock: { state: "soon", value: "00:12:08", breakBadge: "节前" } },
   soon: { label: "最后半小时", clock: { state: "soon", value: "00:24:08" } },
   overtime: { label: "加班", clock: { state: "overtime", value: "01:10:08" } },
 } as const satisfies Record<string, { label: string; clock: WorkCountdown }>;
 
 const phase = ref<keyof typeof examples>("counting");
+const states = computed(() => (Object.keys(examples) as (keyof typeof examples)[])
+  .filter(key => props.skin !== "classic" || !("breakBadge" in examples[key].clock)));
+watch(() => props.skin, skin => {
+  if (skin === "classic" && !states.value.includes(phase.value)) selectPhase("counting");
+});
 const playback = ref<PetPlayback>();
 const tryOn = ref<Outfit | "">("");
 const outfit = computed(() => tryOn.value || (props.holidayOutfit ? outfitOn(props.today) : undefined));
@@ -48,12 +55,12 @@ function previewCelebration() {
 
 <template>
   <div class="widget-preview">
-    <div class="preview-state-buttons" role="group" aria-label="预览计时状态">
-      <button v-for="(example, state) in examples" :key="state" type="button"
-        :aria-pressed="phase === state" @click="selectPhase(state)">{{ example.label }}</button>
+    <div class="preview-state-buttons" :class="{ 'pet-states': skin !== 'classic' }" role="group" aria-label="预览计时状态">
+      <button v-for="state in states" :key="state" type="button"
+        :aria-pressed="phase === state" @click="selectPhase(state)">{{ examples[state].label }}</button>
     </div>
     <div class="widget-preview-stage" :data-skin="skin">
-      <div class="float-clock" :data-phase="phase">
+      <div class="float-clock" :data-phase="examples[phase].clock.state">
         <div class="float-grip">
           <CountdownFace :key="skin" :skin="skin" :clock="examples[phase].clock" :playback="playback"
             :outfit="outfit" :speech="speech" />
@@ -99,6 +106,8 @@ function previewCelebration() {
   white-space: nowrap;
 }
 .preview-state-buttons [aria-pressed="true"] { background: #e9def6; color: #44306b; font-weight: 600; }
+.pet-states { grid-template-columns: 1fr 1fr 1fr auto 1fr; }
+.pet-states button { padding-inline: 2px; }
 .chick-actions { grid-template-columns: 1fr 1fr; }
 .chick-actions button:hover { background: #e9def6; }
 .widget-preview-stage {

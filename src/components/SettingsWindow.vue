@@ -57,7 +57,7 @@ const daysSummary = computed(() => {
   return "周" + selected.join("、");
 });
 const petOptions = [
-  { id: "widget-motion", key: "motion", label: "悬浮窗动效", hint: "开启到点彩蛋和桌宠动作" },
+  { id: "widget-motion", key: "motion", label: "悬浮窗动效", hint: "开启到点彩蛋、桌宠偶尔的小动作和单击互动" },
   { id: "edge-peek", key: "edgePeek", label: "靠边探头", hint: "拖到左右边缘后松手，移入展开" },
   { id: "holiday-outfit", key: "holidayOutfit", label: "节日限定装扮", hint: "节前一周自动换装，节日当天恢复" },
   { id: "pet-speech", key: "speech", label: "桌宠对话气泡", hint: "每半小时显示一句，约 4 秒后消失" },
@@ -67,7 +67,7 @@ const phaseLabel = computed(
     ({
       scheduled: "提醒已安排",
       due: "已到提醒时间",
-      paused: "今日已暂停",
+      paused: "今日下班提醒已暂停",
       dayOff: "今天休息",
       finished: "今日提醒已结束",
     })[snapshot.value?.phase || "scheduled"],
@@ -95,6 +95,20 @@ const reminderSummary = computed(() => {
   if (workClock.value.state === "dayOff") return "今天没有下班和久坐提醒";
   if (snapshot.value.nextAt != null) return "下次下班提醒 " + nextLabel.value;
   return phaseLabel.value;
+});
+const breakStatus = computed(() => {
+  const data = snapshot.value;
+  if (!data?.settings.sedentaryMinutes || data.settings.sedentaryMinutes !== settings.value.sedentaryMinutes) return null;
+  if (workClock.value.state === "dayOff" || workClock.value.state === "overtime") return null;
+  if (data.sedentaryIdle) return { label: "离开中 · 返回后重新计时", progress: 0 };
+  if (!data.sedentaryAt) return null;
+  const seconds = Math.max(0, data.sedentaryAt - Math.floor(now.value / 1000));
+  const total = (data.sedentarySnoozed ? 5 : data.settings.sedentaryMinutes) * 60;
+  const time = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, "0")).join(":");
+  return {
+    label: seconds ? (data.sedentarySnoozed ? "已推迟 · " : "") + time + " 后提醒" : "该活动一下了",
+    progress: Math.min(100, Math.max(0, 100 * (1 - seconds / total))),
+  };
 });
 const today = computed(() => {
   const date = new Date(localToday.value + "T12:00:00");
@@ -134,6 +148,12 @@ async function run(operation: () => Promise<void>) {
     busy.value = false;
   }
 }
+function undo() {
+  if (!snapshot.value) return;
+  settings.value = JSON.parse(JSON.stringify(snapshot.value.settings));
+  error.value = "";
+  notify("已恢复上次保存的提醒安排");
+}
 async function save() {
   if (!settings.value.message.trim()) {
     moreOpen.value = true;
@@ -155,7 +175,7 @@ async function action(value: "pause" | "resume" | "work_today" | "cancel_work_to
       action: value,
     });
     notify(
-      { pause: "今天不再提醒，明天自动恢复", resume: "今日提醒已恢复", work_today: "已开启今天的上班安排，次日自动恢复", cancel_work_today: "已取消临时上班" }[value],
+      { pause: "今日下班提醒已暂停，久坐提醒不受影响", resume: "下班提醒已恢复", work_today: "已开启今天的上班安排，次日自动恢复", cancel_work_today: "已取消临时上班" }[value],
     );
   });
 }
@@ -241,7 +261,7 @@ onUnmounted(() => {
           <button v-if="workClock.state !== 'dayOff' && snapshot && snapshot.phase !== 'finished'" :disabled="busy"
             @click="action(snapshot.paused ? 'resume' : 'pause')">
             <Icon :name="snapshot.paused ? 'play' : 'pause'" :size="13" />
-            {{ snapshot.paused ? "恢复今日提醒" : "今天不再提醒" }}
+            {{ snapshot.paused ? "恢复下班提醒" : "暂停今日下班提醒" }}
           </button>
         </div>
       </div>
@@ -272,12 +292,17 @@ onUnmounted(() => {
             </span>
           </label>
         </div>
-        <label class="toggle-row sedentary-setting">久坐提醒
-          <select v-model.number="settings.sedentaryMinutes" aria-label="久坐提醒间隔">
+        <div class="toggle-row sedentary-setting">
+          <label for="break-minutes">久坐提醒</label>
+          <div v-if="breakStatus" class="break-status">
+            <span>{{ breakStatus.label }}</span>
+            <span class="break-track"><i :style="{ width: breakStatus.progress + '%' }"></i></span>
+          </div>
+          <select id="break-minutes" v-model.number="settings.sedentaryMinutes" aria-label="久坐提醒间隔">
             <option :value="0">关闭</option>
             <option v-for="minutes in [30, 45, 60]" :key="minutes" :value="minutes">每 {{ minutes }} 分钟</option>
           </select>
-        </label>
+        </div>
         <div class="toggle-row calendar-rule">
           <span id="calendar-rule-title">跟随法定放假与调休</span>
           <input v-model="settings.followHolidayCalendar" type="checkbox" class="switch" role="switch"
@@ -295,6 +320,17 @@ onUnmounted(() => {
             @click="settings.days[index] = !settings.days[index]">{{ day }}</button>
         </div>
         <div v-if="moreOpen" class="more-settings">
+          <div class="toggle-row">
+            <span id="smart-label">智能久坐提醒<small>无键鼠操作满 5 分钟，回来后重新计时</small></span>
+            <input id="smart" v-model="settings.smartBreaks" :disabled="!settings.sedentaryMinutes"
+              type="checkbox" class="switch" role="switch" aria-labelledby="smart-label" />
+          </div>
+          <label class="toggle-row sedentary-setting">下班前收尾提醒
+            <select id="wrap" v-model.number="settings.wrapMinutes" aria-label="下班前收尾提醒">
+              <option :value="0">关闭</option>
+              <option v-for="m in [5, 10, 15]" :key="m" :value="m">提前 {{ m }} 分钟</option>
+            </select>
+          </label>
           <label class="message-label" for="message">提醒文案<span>{{ settings.message.length }} / 200</span></label>
           <textarea id="message" v-model="settings.message" maxlength="200" rows="2" placeholder="写一句想在下班时对自己说的话…" />
           <div class="toggle-row">
@@ -309,7 +345,7 @@ onUnmounted(() => {
         <div class="form-footer">
           <button type="button" class="secondary" :disabled="busy || !connected" @click="test"
             title="使用已保存的设置测试，提醒显示 15 秒后自动收起"><Icon name="play" :size="14" />测试提醒</button>
-          <small v-if="dirty" class="unsaved">修改未保存</small>
+          <span v-if="dirty" class="unsaved">未保存 · <button type="button" class="link" title="放弃未保存的提醒安排" @click="undo">撤销修改</button></span>
           <button class="primary" type="submit" :disabled="busy || !snapshot">
             <Icon name="check" :size="15" />{{ busy ? "处理中…" : "保存设置" }}
           </button>

@@ -1,9 +1,9 @@
-import { firstDate, lastDate, officialWorkday } from "./holidays.ts";
+import { firstDate, isHoliday, lastDate, officialWorkday } from "./holidays.ts";
 import type { Settings } from "./types";
 
 export type WorkCountdown =
-  | { state: "counting" | "soon" | "overtime"; value: string }
-  | { state: "dayOff" };
+  | { state: "counting" | "soon" | "overtime"; value: string; breakBadge?: "周五" | "节前" }
+  | { state: "dayOff"; breakBadge?: never };
 
 export function compactClockText(clock: WorkCountdown): string {
   if (clock.state === "dayOff") return "休息日";
@@ -58,6 +58,20 @@ export function workYear(settings: Schedule, today: string, finished: boolean, t
   return { total, completed, remaining: total - completed, estimated };
 }
 
+// Today is already a working day. Only move Friday's badge when an official
+// holiday covers Friday and the user's uninterrupted rest runs through Saturday.
+function breakBadge(settings: Schedule, day: Date) {
+  const weekday = day.getDay();
+  if (day.getHours() < 12 || weekday < 1 || weekday > 5) return;
+  day.setHours(12, 0, 0, 0);
+  for (let next = weekday + 1; next <= 6; next++) {
+    day.setDate(day.getDate() + 1);
+    const date = localDateKey(day);
+    if (isWorkday(settings, day, date) || (next === 5 && !isHoliday(date))) return;
+  }
+  return weekday === 5 ? "周五" : "节前";
+}
+
 export function getWorkCountdown(
   settings: Schedule & Pick<Settings, "startTime">,
   now: number,
@@ -74,5 +88,6 @@ export function getWorkCountdown(
   const value = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
     .map((part) => String(part).padStart(2, "0"))
     .join(":");
-  return { state, value };
+  const badge = delta > 0 && breakBadge(settings, new Date(now));
+  return badge ? { state, value, breakBadge: badge } : { state, value };
 }

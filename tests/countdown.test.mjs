@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getWorkCountdown, compactClockText } from "../src/countdown.ts";
+import { petLine } from "../src/pets.ts";
 
 const settings = {
   startTime: "18:00",
@@ -8,6 +9,50 @@ const settings = {
 };
 const local = (day, hour, minute, second = 0, ms = 0) =>
   new Date(2026, 10, day, hour, minute, second, ms).getTime();
+
+test("周五法定放假时，节前标记提前到连休前最后一个上班日", () => {
+  const official = { ...settings, followHolidayCalendar: true };
+  const at = (date, time = "12:00:00") => new Date(date + "T" + time).getTime();
+  const thursday = at("2026-12-31");
+  const eve = getWorkCountdown(official, thursday);
+  assert.equal(eve.breakBadge, "节前");
+  assert.equal(compactClockText(eve), "06:00:00");
+  assert.match(petLine(eve, 0), /假/);
+  const soon = getWorkCountdown(official, at("2027-02-04","17:59:59"));
+  assert.equal(soon.breakBadge, "节前");
+  assert.equal(soon.state, "soon");
+  assert.doesNotMatch(petLine(soon, 0), /周五|周末/);
+  assert.equal(getWorkCountdown(official, at("2026-09-30")).breakBadge, "节前");
+  for (const now of [at("2026-12-30"), at("2026-12-31","11:59:59"),
+    at("2026-12-31","18:00:00"), at("2027-01-01"), at("2027-05-06"), at("2027-06-08")]) {
+    assert.equal(getWorkCountdown(official, now).breakBadge, undefined);
+  }
+  assert.equal(getWorkCountdown(settings, thursday).breakBadge, undefined);
+  const fourDays = { ...settings, days: [true,true,true,true,false,false,false] };
+  assert.equal(getWorkCountdown(fourDays, thursday).breakBadge, "节前");
+  assert.equal(getWorkCountdown(fourDays, at("2026-12-24")).breakBadge, undefined);
+  assert.equal(getWorkCountdown({ ...fourDays, days: [true,true,true,true,false,true,false] }, thursday).breakBadge, undefined);
+  assert.equal(getWorkCountdown(official, at("2027-01-01"), "2027-01-01").breakBadge, "周五");
+});
+
+test("周五限定只在下午上班且明天休息时出现，计时和临时排班照常生效", () => {
+  const at = (hour, minute = 0, second = 0) => local(20, hour, minute, second);
+  const friday = getWorkCountdown(settings, at(12));
+  assert.equal(friday.breakBadge, "周五");
+  assert.equal(compactClockText(friday), "06:00:00");
+  assert.match(petLine(friday, 0), /周末/);
+  assert.equal(getWorkCountdown(settings, at(17,59,59)).breakBadge, "周五");
+  for (const now of [at(11,59,59), at(18), local(19,14), local(21,14)]) {
+    assert.ok(!getWorkCountdown(settings, now).breakBadge);
+  }
+  const fourDays = { ...settings, days: [true,true,true,true,false,false,false] };
+  assert.ok(!getWorkCountdown(fourDays, at(12)).breakBadge);
+  assert.equal(getWorkCountdown(fourDays, at(12), "2026-11-20").breakBadge, "周五");
+  assert.ok(!getWorkCountdown({ ...settings, days: [true,true,true,true,true,true,false] }, at(12)).breakBadge);
+  const beforeMakeup = new Date(2027,4,7,15).getTime();
+  assert.ok(!getWorkCountdown({ ...settings, followHolidayCalendar: true }, beforeMakeup).breakBadge);
+  assert.equal(getWorkCountdown(settings, beforeMakeup).breakBadge, "周五");
+});
 
 test("年度进度按保存的排班计算，周五下班才计入，周末不重复计入", async () => {
   const { workYear } = await import("../src/countdown.ts");

@@ -2471,7 +2471,7 @@ dependencies = [
 
 [[package]]
 name = "offwork"
-version = "0.6.27"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "png",
@@ -2485,6 +2485,7 @@ dependencies = [
  "windows",
  "windows-core",
  "windows-numerics",
+ "windows-registry",
  "windows-sys 0.61.2",
 ]
 

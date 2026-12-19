@@ -119,9 +119,19 @@ impl Surface {
         );
         if f.skin != Skin::Classic {
             let base = h - 22. - edge;
-            if let Some((action, t)) = f.action {
+            if let Some((action, t)) = f.action.filter(|(a, _)| *a != Action::Idle) {
                 self.animate(f.skin, action, t, w / 2., base)?;
             } else {
+                // Tilt around the feet. The outfit moves with its wearer; the clock stays fixed.
+                let tilt = if let Some((Action::Idle, t)) = f.action {
+                    let wave = (t * std::f32::consts::PI).sin();
+                    Matrix::rotation_around(
+                        6. * wave * (t * std::f32::consts::TAU).sin(),
+                        center(w / 2., base),
+                    )
+                } else {
+                    Matrix::identity()
+                };
                 let (image, cx, brim) = pose(f.skin, phase);
                 let height = if f.pressed {
                     38.
@@ -139,7 +149,7 @@ impl Surface {
                     image,
                     [(w - width) / 2., base - height, width, height],
                     None,
-                    Matrix::identity(),
+                    tilt,
                 )?;
                 if let Some(index) = f.hat {
                     let pin = matches!(index, 2 | 3);
@@ -150,8 +160,22 @@ impl Surface {
                         "festivals",
                         [x - size / 2., top, size, size],
                         Some([index as f32 * 96., 0., 96., 96.]),
-                        Matrix::rotation_around(-7., center(x, top + size / 2.)),
+                        Matrix::rotation_around(-7., center(x, top + size / 2.)) * tilt,
                     )?;
+                }
+                if let Some(badge) = f.badge {
+                    let x = w - edge - 29.;
+                    let top = h - edge - 62.;
+                    self.fill([x + 4., top + 13., 6., 6.], 3., 0xb86d32);
+                    self.fill([x, top, 29., 16.], 6., 0xb86d32);
+                    self.fill([x + 5., top + 13., 4., 5.], 2., 0xffe6a3);
+                    self.fill([x + 1., top + 1., 27., 14.], 5., 0xffe6a3);
+                    self.label(badge, &self.bubble, [x + 3.5, top, 24., 16.], 0x713819);
+                    if phase == "soon" {
+                        self.fill([x + 20., top + 20., 7., 2.], 1., 0xffc052);
+                        self.fill([x + 22.5, top + 17.5, 2., 7.], 1., 0xffc052);
+                        self.fill([x + 14., top + 24., 2., 2.], 1., 0xed883c);
+                    }
                 }
                 if let Some(line) = f.speech {
                     let width = (line.chars().count() as f32 * 11. + 16.).min(w);
@@ -467,7 +491,7 @@ impl Surface {
                     draw(self)?
                 }
             }
-            Celebrate => unreachable!(),
+            Celebrate | Idle => unreachable!(),
         }
         Ok(())
     }
