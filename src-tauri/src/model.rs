@@ -2,7 +2,7 @@ use crate::scheduler::{Clock, Schedule, Scheduler};
 use chrono::{Datelike, Local, Timelike};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub start_time: String,

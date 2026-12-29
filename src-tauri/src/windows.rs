@@ -187,6 +187,22 @@ fn open_settings(app: &tauri::AppHandle) -> tauri::Result<()> {
 }
 
 pub(super) fn show_settings(app: &tauri::AppHandle) {
+    let handle = app.clone();
+    if let Err(e) = app.run_on_main_thread(move || {
+        if handle.get_webview_window("main").is_none()
+            && !std::env::args().any(|arg| arg == "--web-settings")
+        {
+            match crate::dashboard::show(&handle) {
+                Ok(()) => return,
+                Err(e) => log_error(&handle, format!("原生设置不可用，使用兼容界面：{e}")),
+            }
+        }
+        show_web_settings(&handle);
+    }) {
+        log_error(app, e.to_string());
+    }
+}
+pub(crate) fn show_web_settings(app: &tauri::AppHandle) {
     if let Err(error) = open_settings(app) {
         log_error(app, format!("打开设置失败：{error}"));
     }
@@ -402,7 +418,7 @@ pub(super) async fn set_countdown_appearance(
     on_ui(app, move |app| apply_appearance(app, appearance)).await
 }
 
-fn apply_appearance(
+pub(crate) fn apply_appearance(
     app: tauri::AppHandle,
     appearance: CountdownAppearance,
 ) -> Result<Snapshot, String> {
@@ -545,4 +561,35 @@ fn schedule_reminder_hide(app: &tauri::AppHandle, deadline: Instant) {
             });
         });
     });
+}
+
+pub(crate) fn remember_native(app: &tauri::AppHandle, x: i32, y: i32, w: i32, h: i32) {
+    if let Ok(Some(m)) = app.monitor_from_point(f64::from(x + w / 2), f64::from(y + h / 2)) {
+        let size = tauri::PhysicalSize::new(w as u32, h as u32).to_logical(m.scale_factor());
+        if let Ok(mut s) = app.state::<Mutex<SettingsState>>().lock() {
+            s.placement = Some(position::capture_at(
+                &m,
+                tauri::PhysicalPosition::new(x, y),
+                size,
+            ));
+        }
+    }
+}
+pub(crate) fn native_position(
+    app: &tauri::AppHandle,
+    w: i32,
+    h: i32,
+    dpi: u32,
+) -> Option<(i32, i32)> {
+    let pos = app
+        .state::<Mutex<SettingsState>>()
+        .lock()
+        .ok()?
+        .placement
+        .clone()?;
+    let screens = app.available_monitors().ok()?;
+    let monitor = pos.monitor_on(&screens)?;
+    let size = tauri::PhysicalSize::new(w as u32, h as u32).to_logical(f64::from(dpi) / 96.);
+    let p = position::coordinates(monitor, Some(&pos), size);
+    Some((p.x, p.y))
 }

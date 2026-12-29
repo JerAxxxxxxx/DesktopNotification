@@ -65,6 +65,7 @@ struct Widget {
     hat: Option<usize>,
     speech: Option<(Instant, String)>,
     line_index: usize,
+    game: Option<crate::court::Game>,
 }
 thread_local! {static ACTIVE:RefCell<Option<Widget>>=const {RefCell::new(None)};}
 
@@ -90,7 +91,7 @@ pub(crate) fn hide() {
     drop(old);
 }
 
-fn motion_enabled() -> bool {
+pub(crate) fn motion_enabled() -> bool {
     let mut enabled = 1i32;
     // SAFETY: SPI_GETCLIENTAREAANIMATION writes a BOOL.
     unsafe {
@@ -220,6 +221,7 @@ pub(crate) fn show(
             hat: None,
             speech: None,
             line_index: 0,
+            game: None,
         };
         if SetWindowSubclass(hwnd, Some(procedure), 1, 0) == 0 {
             return Err("无法绑定悬浮窗交互".into());
@@ -294,6 +296,9 @@ impl Widget {
             text.push_str(&format!(" · 单击播放{next}"));
         }
         text.push_str(" · 双击打开主界面");
+        if self.game.is_some() {
+            text = "按住蓄力，绿区松手 · 点击右上角退出".into();
+        }
         let mut wide: Vec<_> = text.encode_utf16().chain([0]).collect();
         if wide == self.tip_text {
             return;
@@ -347,6 +352,10 @@ impl Widget {
             } else {
                 None
             };
+        }
+        if self.game.is_some() {
+            self.previous = Some((now.date, now.second as i32, now.timestamp));
+            return;
         }
         if self.look.skin != Skin::Classic
             && self.look.motion
@@ -421,7 +430,11 @@ impl Widget {
             .as_ref()
             .filter(|(t, _)| t.elapsed() < Duration::from_secs(4))
             .map(|(_, s)| s.as_str());
+        if let Some(g) = &mut self.game {
+            g.tick();
+        }
         let frame = Frame {
+            game: self.game.as_ref(),
             skin: self.look.skin,
             seconds: self.seconds,
             badge: self.badge,
@@ -435,7 +448,7 @@ impl Widget {
         };
         self.surface.paint(&frame).map_err(|e| e.to_string())?;
         present(self.hwnd, &self.surface).map_err(|e| e.to_string())?;
-        let delay = if action.is_some() {
+        let delay = if self.game.as_ref().is_some_and(|g| g.busy()) || action.is_some() {
             16
         } else {
             1000 - chrono::Local::now().timestamp_subsec_millis()
@@ -486,6 +499,9 @@ impl Widget {
         runtime.persist()
     }
     fn play(&mut self) {
+        if self.game.is_some() {
+            return;
+        }
         if self.motion
             && self.look.motion
             && matches!(self.look.skin, Skin::Cat | Skin::Dog | Skin::Dragon)
@@ -615,6 +631,54 @@ unsafe extern "system" fn procedure(
                 return false;
             };
             let (x, y) = (lp as i16 as i32, (lp >> 16) as i16 as i32);
+            if let Some(g) = &mut w.game {
+                match msg {
+                    WM_LBUTTONDOWN | WM_LBUTTONDBLCLK
+                        if y < w.surface.height - 27 * w.surface.dpi as i32 / 96 =>
+                    {
+                        if x >= w.surface.width - 18 * w.surface.dpi as i32 / 96
+                            && y < 20 * w.surface.dpi as i32 / 96
+                        {
+                            w.game = None;
+                            w.previous = None;
+                        } else {
+                            g.press();
+                            if g.charging.is_some() {
+                                SetCapture(hwnd);
+                            }
+                        }
+                        PostMessageW(hwnd, REDRAW, 0, 0);
+                        return true;
+                    }
+                    WM_LBUTTONUP if w.grip.is_none() => {
+                        g.release(&w.app);
+                        if GetCapture() == hwnd {
+                            ReleaseCapture();
+                        }
+                        PostMessageW(hwnd, REDRAW, 0, 0);
+                        return true;
+                    }
+                    WM_CAPTURECHANGED | WM_CANCELMODE | WM_KILLFOCUS if w.grip.is_none() => {
+                        g.charging = None;
+                        if GetCapture() == hwnd {
+                            ReleaseCapture();
+                        }
+                        return true;
+                    }
+                    WM_KEYDOWN if wp == VK_ESCAPE as usize => {
+                        w.game = None;
+                        if GetCapture() == hwnd {
+                            ReleaseCapture();
+                        }
+                        w.grip = None;
+                        w.previous = None;
+                        PostMessageW(hwnd, REDRAW, 0, 0);
+                        return true;
+                    }
+                    WM_MOUSEMOVE if g.charging.is_some() => return true,
+                    _ => {}
+                }
+            }
             match msg {
                 WM_TIMER if wp == CLOCK => (),
                 WM_TIMER if wp == CLICK => {
@@ -765,4 +829,29 @@ unsafe extern "system" fn procedure(
             DefSubclassProc(hwnd, msg, wp, lp)
         }
     }
+}
+
+pub(crate) fn start_game(app: &tauri::AppHandle) -> Result<(), String> {
+    let record = crate::extras::get(app)?.record.unwrap_or_default();
+    ACTIVE.with_borrow_mut(|active| {
+        let w = active
+            .as_mut()
+            .filter(|w| w.look.skin == Skin::Chick)
+            .ok_or("请先启用鸡哥原生悬浮窗")?;
+        w.previous = None;
+        w.click = None;
+        w.animation = None;
+        w.grip = None;
+        w.speech = None;
+        w.game = Some(crate::court::Game {
+            record,
+            ..Default::default()
+        });
+        // SAFETY: post only to the active widget, on the owning thread.
+        unsafe {
+            KillTimer(w.hwnd, CLICK);
+            PostMessageW(w.hwnd, REDRAW, 0, 0);
+        }
+        Ok(())
+    })
 }

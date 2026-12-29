@@ -32,7 +32,6 @@ fn color(rgb: u32) -> D2D1_COLOR_F {
 struct Dib {
     dc: gdi::HDC,
     bitmap: gdi::HBITMAP,
-    #[cfg(any(test, feature = "native-preview"))]
     bits: *mut u8,
 }
 impl Dib {
@@ -60,7 +59,6 @@ impl Dib {
             let result = Self {
                 dc,
                 bitmap,
-                #[cfg(any(test, feature = "native-preview"))]
                 bits: bits.cast(),
             };
             if bitmap.is_null() || gdi::SelectObject(dc, bitmap).is_null() {
@@ -100,7 +98,7 @@ impl Surface {
     pub fn new(chick: bool, dpi: u32) -> Result<Self> {
         Self::sized(if chick { 82 } else { 27 }, dpi)
     }
-    pub(super) fn sized(height: u32, dpi: u32) -> Result<Self> {
+    pub(crate) fn sized(height: u32, dpi: u32) -> Result<Self> {
         let dpi = dpi.clamp(96, 480);
         let pixels = |n: u32| ((n * dpi + 48) / 96) as i32;
         let width = pixels(102);
@@ -272,7 +270,7 @@ impl Surface {
             ..Default::default()
         })
     }
-    pub(super) fn paint(&mut self, frame: &Frame) -> Result<()> {
+    pub(crate) fn paint(&mut self, frame: &Frame) -> Result<()> {
         if self.paint_once(frame).is_err() {
             // All cached bitmaps and the brush belong to the failed target.
             // Repaint the same frame once, without restarting the HWND or animation.
@@ -292,7 +290,6 @@ impl Surface {
             result
         }
     }
-    #[cfg(any(test, feature = "native-preview"))]
     pub fn pixels(&self) -> &[u8] {
         // SAFETY: the DIB is top-down with four bytes per pixel and no row padding.
         unsafe {
@@ -304,7 +301,8 @@ impl Surface {
     }
 }
 #[derive(Default)]
-pub(super) struct Frame<'a> {
+pub(crate) struct Frame<'a> {
+    pub game: Option<&'a crate::court::Game>,
     pub skin: Skin,
     pub seconds: Option<i32>,
     pub badge: Option<&'a str>,
@@ -318,7 +316,7 @@ pub(super) struct Frame<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Action {
+pub(crate) enum Action {
     Idle,
     Celebrate,
     Dribble,
@@ -346,6 +344,27 @@ mod art;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn court_keeps_clock_pixels_and_suppresses_peek() {
+        for height in [82, 102] {
+            let mut canvas = Surface::sized(height, 96).unwrap();
+            let mut frame = Frame {
+                skin: Skin::Classic,
+                seconds: Some(-3600),
+                ..Default::default()
+            };
+            canvas.paint(&frame).unwrap();
+            let before = canvas.pixels().to_vec();
+            let game = crate::court::Game::default();
+            frame.skin = Skin::Chick;
+            frame.game = Some(&game);
+            frame.peek = Some("right");
+            canvas.paint(&frame).unwrap();
+            let start = (height as usize - 27) * 102 * 4;
+            assert!(before[start..] == canvas.pixels()[start..]);
+            assert!(before[..start] != canvas.pixels()[..start]);
+        }
+    }
     #[test]
     fn break_badges_change_only_the_pet_area() {
         for (skin, height) in [

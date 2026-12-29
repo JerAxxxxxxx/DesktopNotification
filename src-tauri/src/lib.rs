@@ -1,4 +1,7 @@
 mod commands;
+mod court;
+mod dashboard;
+mod extras;
 mod model;
 mod native_reminder;
 mod platform;
@@ -76,13 +79,23 @@ impl Runtime {
     }
 
     fn snapshot_at(&self, now: scheduler::Clock, schedule: &scheduler::Schedule) -> Snapshot {
-        let phase = if self.scheduler.paused {
+        // The window can be activated before the first poll after midnight.
+        // Project today's schedule without consuming a due reminder or saving it.
+        let mut today;
+        let scheduler = if self.scheduler.date == Some(now.date) {
+            &self.scheduler
+        } else {
+            today = Scheduler::default();
+            today.tick(schedule, now, |_| false);
+            &today
+        };
+        let phase = if scheduler.paused {
             "paused"
         } else if !schedule.days[now.weekday] {
             "dayOff"
-        } else if self.scheduler.next.is_none() || now.second >= u32::from(schedule.end) * 60 {
+        } else if scheduler.next.is_none() || now.second >= u32::from(schedule.end) * 60 {
             "finished"
-        } else if self.scheduler.next.is_some_and(|n| n <= now.timestamp) {
+        } else if scheduler.next.is_some_and(|n| n <= now.timestamp) {
             "due"
         } else {
             "scheduled"
@@ -91,16 +104,17 @@ impl Runtime {
             sedentary_at: self
                 .sedentary
                 .deadline(now, schedule, self.settings.sedentary_minutes),
-            sedentary_idle: self.sedentary.idle,
+            sedentary_idle: self.sedentary.idle
+                && SedentaryTimer::enabled_at(now, schedule, self.settings.sedentary_minutes),
             sedentary_snoozed: self.sedentary.snoozed,
             double_click_ms: platform::double_click_ms(),
             temporary_work_date: self.temporary_work_date,
             settings: self.settings.clone(),
             countdown_visible: self.countdown_visible,
             countdown_appearance: self.countdown_appearance,
-            paused: self.scheduler.paused,
+            paused: scheduler.paused,
             phase: phase.into(),
-            next_at: self.scheduler.next,
+            next_at: scheduler.next,
             warning: self.warning.clone(),
             config_path: self.path.display().to_string(),
         }
@@ -158,6 +172,7 @@ pub fn run() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
+            extras::import_preferences,
             commands::get_snapshot,
             commands::save_settings,
             windows::set_countdown_visibility,
@@ -215,6 +230,7 @@ pub fn run() {
                 &runtime.path,
                 format_args!("程序启动，下班时间 {}", runtime.settings.start_time),
             );
+            app.manage(extras::Store::default());
             app.manage(Mutex::new(runtime));
             app.manage(Mutex::new(ReminderLifetime::default()));
             app.manage(Mutex::new(windows::SettingsState::default()));
@@ -295,6 +311,7 @@ pub fn run() {
         .expect("无法启动下班啦")
         .run(|_, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                dashboard::shutdown();
                 widget::hide();
             }
             // Destroying the last WebView must not stop the tray or the scheduler.
@@ -384,5 +401,61 @@ mod tests {
         let schedule = runtime.schedule_at(midnight).unwrap();
         assert!(runtime.scheduler.tick(&schedule, midnight, |_| true));
         assert_eq!(runtime.snapshot_at(midnight, &schedule).phase, "finished");
+    }
+
+    fn test_runtime() -> Runtime {
+        Runtime {
+            settings: Settings::default(),
+            scheduler: Scheduler::default(),
+            sedentary: SedentaryTimer::default(),
+            countdown_visible: true,
+            countdown_appearance: CountdownAppearance::default(),
+            countdown_position: None,
+            temporary_work_date: None,
+            waiting_for_desktop: None,
+            warning: None,
+            path: PathBuf::new(),
+        }
+    }
+
+    #[test]
+    fn snapshot_after_midnight_does_not_show_yesterdays_pause_even_before_poll() {
+        let mut runtime = test_runtime();
+        let now = scheduler::Clock {
+            date: 2,
+            weekday: 1,
+            second: 0,
+            timestamp: 172800,
+            offset: 0,
+        };
+        runtime.scheduler.pause(scheduler::Clock {
+            date: 1,
+            weekday: 0,
+            timestamp: 172799,
+            second: 86399,
+            ..now
+        });
+        let snap = runtime.snapshot_at(now, &runtime.settings.schedule().unwrap());
+        assert!(!snap.paused);
+        assert_eq!(snap.phase, "scheduled");
+        assert_eq!(snap.next_at, Some(239400));
+        assert_eq!(runtime.scheduler.date, Some(1));
+    }
+
+    #[test]
+    fn stale_idle_indicator_clears_as_soon_as_today_is_disabled() {
+        let mut runtime = test_runtime();
+        let now = scheduler::Clock {
+            date: 1,
+            weekday: 0,
+            second: 600,
+            timestamp: 600,
+            offset: 0,
+        };
+        let mut schedule = runtime.settings.schedule().unwrap();
+        runtime.sedentary.idle = true;
+        assert!(runtime.snapshot_at(now, &schedule).sedentary_idle);
+        schedule.days[0] = false;
+        assert!(!runtime.snapshot_at(now, &schedule).sedentary_idle);
     }
 }

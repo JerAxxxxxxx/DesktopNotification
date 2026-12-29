@@ -83,12 +83,7 @@ impl Scheduler {
         now: Clock,
         deliver: impl FnOnce(i64) -> bool,
     ) -> bool {
-        if self.date != Some(now.date) {
-            *self = Self {
-                date: Some(now.date),
-                ..Self::default()
-            };
-        }
+        self.roll_over(now.date);
         if self.last_offset.is_some_and(|offset| offset != now.offset)
             || self.last_clock.is_some_and(|clock| now.timestamp < clock)
         {
@@ -119,8 +114,16 @@ impl Scheduler {
         self.next = (next < end).then_some(next);
         true
     }
+    fn roll_over(&mut self, date: i32) {
+        if self.date != Some(date) {
+            *self = Self {
+                date: Some(date),
+                ..Self::default()
+            };
+        }
+    }
     pub fn pause(&mut self, now: Clock) {
-        self.date = Some(now.date);
+        self.roll_over(now.date);
         self.paused = true;
         self.next = None;
     }
@@ -205,6 +208,17 @@ mod tests {
         edited.days[0] = false;
         assert!(scheduler.update_schedule(&schedule, &edited, now));
         assert_eq!(scheduler.next, None);
+    }
+
+    #[test]
+    fn pause_before_first_poll_of_new_day_does_not_keep_yesterdays_wrap() {
+        let config = Schedule::weekday_evening_fixture();
+        let mut scheduler = Scheduler::default();
+        scheduler.tick(&config, at(1, 0, 18, 0), |_| true);
+        scheduler.wrap_shown = true;
+        scheduler.pause(at(2, 1, 0, 0));
+        assert!(scheduler.resume(&config, at(2, 1, 9, 0)));
+        assert!(scheduler.wrap_due(&config, at(2, 1, 17, 50), 10));
     }
 
     #[test]

@@ -107,7 +107,7 @@ impl Surface {
         let edge = 96. / self.dpi as f32;
         let w = self.width as f32 * edge;
         let h = self.height as f32 * edge;
-        if let Some(side) = f.peek {
+        if let Some(side) = f.peek.filter(|_| f.game.is_none()) {
             return self.peek(f.skin, side == "right", &text, w, h, tint);
         }
         let y = h - 27.;
@@ -117,7 +117,9 @@ impl Surface {
             5. - edge,
             0xf6f7f7,
         );
-        if f.skin != Skin::Classic {
+        if let Some(g) = f.game {
+            self.court(g)?;
+        } else if f.skin != Skin::Classic {
             let base = h - 22. - edge;
             if let Some((action, t)) = f.action.filter(|(a, _)| *a != Action::Idle) {
                 self.animate(f.skin, action, t, w / 2., base)?;
@@ -492,6 +494,95 @@ impl Surface {
                 }
             }
             Celebrate | Idle => unreachable!(),
+        }
+        Ok(())
+    }
+}
+
+impl Surface {
+    fn court(&mut self, g: &crate::court::Game) -> Result<()> {
+        let h = self.logical_height as f32 - 27.;
+        let compact = h < 60.;
+        self.fill([0., 0., 102., h], 9., 0x292643);
+        self.label("×", &self.chinese, [86., 0., 16., 17.], 0xffffff);
+        let hits = g.shots.iter().filter(|s| **s).count();
+        if g.shots.len() == 3 {
+            let best = if g.record.date == Some(chrono::Local::now().date_naive()) {
+                g.record.best
+            } else {
+                0
+            };
+            self.label(
+                &if hits == 3 {
+                    "三球全中!".into()
+                } else {
+                    format!("命中 {hits} / 3")
+                },
+                &self.chinese,
+                [12., 1., 79., 17.],
+                0xffdea5,
+            );
+            let text = if g.unsaved {
+                "纪录未保存".into()
+            } else {
+                format!("今日连中最高 {best}")
+            };
+            self.label(&text, &self.bubble, [10., h / 2. - 10., 90., 16.], 0xffffff);
+            self.fill([16., h - 20., 70., 18.], 7., 0x7761ca);
+            self.label("再来一局", &self.bubble, [29., h - 20., 60., 17.], 0xffffff);
+            return Ok(());
+        }
+        for i in 0..3 {
+            let tint = match g.shots.get(i) {
+                Some(true) => 0x72e5bb,
+                Some(false) => 0xff9487,
+                None => 0x928eb4,
+            };
+            self.fill([8. + 10. * i as f32, 6., 6., 6.], 3., tint);
+        }
+        let rim = g.rim();
+        self.fill([rim + 7., 18., 2., 21.], 1., 0xc2b9eb);
+        for n in -2..=2 {
+            self.fill([rim + n as f32 * 3., 33., 1., 9.], 0., 0xc3c0d8);
+        }
+        self.fill([rim - 6., 40., 12., 1.], 0., 0xc3c0d8);
+        self.fill([rim - 8., 31., 17., 2.], 1., 0xff9162);
+        self.fill([5., 45., 92., 1.], 0., 0x625889);
+        let (x, y, angle, label) = g.ball();
+        let pose = if g.flight.is_some() {
+            2.
+        } else if g.charging.is_some() {
+            1.
+        } else {
+            0.
+        };
+        self.sprite(
+            "chick-moves",
+            [1., 12., 40., 34.],
+            Some([144. * pose, 0., 144., 120.]),
+            Matrix::identity(),
+        )?;
+        self.ball(x, y.min(42.), 9., angle)?;
+        self.fill([8., 48., 86., 5.], 2., 0x666082);
+        self.fill(
+            [8. + 86. * (rim - 54.) / 44., 48., 86. * 8. / 44., 5.],
+            2.,
+            0x5fe1ac,
+        );
+        self.fill([7. + 86. * g.strength(), 46., 3., 9.], 1., 0xffffff);
+        let text = if !label.is_empty() {
+            label
+        } else if g.busy() {
+            "绿区松手"
+        } else {
+            "按住蓄力"
+        };
+        if compact {
+            if g.flight.is_none() || !label.is_empty() {
+                self.label(text, &self.bubble, [36., 0., 50., 15.], 0xffdfaa);
+            }
+        } else {
+            self.label(text, &self.bubble, [29., 55., 65., 17.], 0xffdfaa);
         }
         Ok(())
     }

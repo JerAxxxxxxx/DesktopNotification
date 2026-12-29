@@ -1,16 +1,24 @@
 mod desktop;
-pub(super) use desktop::{active, check_display, hide, show};
+pub(super) use desktop::{active, check_display, hide, motion_enabled, show, start_game};
 pub mod render;
 use crate::scheduler::{Clock, Schedule};
 
 use chrono::{Datelike, NaiveDate};
 include!(concat!(env!("OUT_DIR"), "/widget_dates.rs"));
 
-fn remaining(schedule: &Schedule, now: Clock) -> Option<i32> {
-    schedule.days[now.weekday].then_some(i32::from(schedule.start) * 60 - now.second as i32)
+pub(crate) fn remaining(schedule: &Schedule, now: Clock) -> Option<i32> {
+    seconds_left(
+        schedule.start,
+        schedule.days[now.weekday],
+        now.second as i32,
+    )
 }
 
-fn break_badge(
+pub(crate) fn seconds_left(start: u16, working: bool, second: i32) -> Option<i32> {
+    working.then_some(i32::from(start) * 60 - second)
+}
+
+pub(crate) fn break_badge(
     settings: &crate::model::Settings,
     now: Clock,
     left: Option<i32>,
@@ -31,7 +39,7 @@ fn break_badge(
     Some(if now.weekday == 4 { "周五" } else { "节前" })
 }
 
-fn outfit(date: NaiveDate) -> Option<usize> {
+pub(crate) fn outfit(date: NaiveDate) -> Option<usize> {
     let row = FESTIVALS.get((date.year() - 1901) as usize)?;
     let md = |d: NaiveDate| (d.month() * 100 + d.day()) as u16;
     if row.contains(&md(date)) {
@@ -43,7 +51,7 @@ fn outfit(date: NaiveDate) -> Option<usize> {
     })
 }
 
-fn phase(remaining: Option<i32>) -> (&'static str, String) {
+pub(crate) fn phase(remaining: Option<i32>) -> (&'static str, String) {
     let Some(left) = remaining else {
         return ("dayOff", "休息日".into());
     };
@@ -217,7 +225,12 @@ fn phase_boundaries_match_the_compact_widget() {
     }
 }
 
-fn line(seconds: Option<i32>, index: usize, hat: Option<usize>, badge: Option<&str>) -> String {
+pub(crate) fn line(
+    seconds: Option<i32>,
+    index: usize,
+    hat: Option<usize>,
+    badge: Option<&str>,
+) -> String {
     let picks: &[&str] = match seconds {
         None => &["今天好好休息", "再睡五分钟", "出去晒晒太阳"],
         Some(..=-7200) => &["很晚啦，早点回", "记得吃点东西"],
