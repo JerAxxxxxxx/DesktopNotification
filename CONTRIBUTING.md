@@ -15,3 +15,5 @@
 - 保留 npm 和 Cargo 锁文件。依赖、构建产物、本机临时文件和历史发布包不进入源码。发布免安装 EXE 时，附上使用说明、校验值和 [MIT 许可证](LICENSE)。
 
 Windows 自动检查配置位于 `.github/workflows/check.yml`。发布时先统一应用版本号，在对应提交上创建 `v主版本.次版本.修订号` 标签并推送。标签触发测试、Windows x64 免安装构建和 GitHub Release 发布。附件包含 EXE、SHA-256 校验文件、使用说明和 MIT 许可证。
+
+GitHub 只保留最新正式版。发布任务按顺序执行，确认新版本是 Latest、标签指向本次提交且四个附件均已上传后，自动删除版本号更低的正式 Release 和远端版本标签。草稿、预发布及其标签、其他格式的标签和本地标签不受影响。旧版下载链接将失效，请分享[最新版入口](https://github.com/JerAxxxxxxx/DesktopNotification/releases/latest)。清理中断时可重跑最新标签的发布任务。
