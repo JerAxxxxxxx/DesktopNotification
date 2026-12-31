@@ -16,6 +16,31 @@ use std::collections::HashMap;
 use windows_numerics::{Matrix3x2, Vector2};
 
 pub type Area = [f32; 4];
+
+fn label_size(size: u8, scale: f32) -> u8 {
+    // The 12-DIP captions need at least 13 pixels at normal desktop size.
+    // Keep the smaller calendar tiers distinct without widening body text.
+    if size <= 12 && 12. * scale < 13. {
+        size + 1
+    } else {
+        size
+    }
+}
+
+fn preview_area(x: f32, y: f32, [sx, sy]: [f32; 2], [w, h]: [i32; 2]) -> Area {
+    // The widget surface is already rendered at the window's DPI. Only
+    // resample if the window had to shrink below its design size.
+    if sx < 1. || sy < 1. {
+        return [x, y, 102., 102.];
+    }
+    [
+        (x * sx).round() / sx,
+        (y * sy).round() / sy,
+        w as f32 / sx,
+        h as f32 / sy,
+    ]
+}
+
 fn rect([x, y, w, h]: Area) -> D2D_RECT_F {
     D2D_RECT_F {
         left: x,
@@ -106,6 +131,7 @@ struct Banner {
 }
 pub struct Canvas {
     target: ID2D1DCRenderTarget,
+    scale: [f32; 2],
     brush: ID2D1SolidColorBrush,
     fonts: HashMap<(u8, bool), IDWriteTextFormat>,
     dw: IDWriteFactory,
@@ -115,7 +141,7 @@ pub struct Canvas {
 }
 impl Canvas {
     pub fn new(width: u32, height: u32) -> Result<Self> {
-        let scale = width as f32 / 820.;
+        let scale = [width as f32 / 820., height as f32 / 670.];
         // SAFETY: the single dashboard HWND and all resources live on the UI thread.
         unsafe {
             let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
@@ -129,16 +155,30 @@ impl Canvas {
                 ..Default::default()
             })?;
             target.SetTransform(&Matrix3x2 {
-                M11: scale,
-                M22: height as f32 / 670.,
+                M11: scale[0],
+                M22: scale[1],
                 ..Default::default()
             });
             target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let brush = target.CreateSolidColorBrush(&color(0), None)?;
-            let dw = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let pet = Surface::sized(102, (scale * 96.).round() as u32)?;
+            let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            // Smooth horizontal as well as vertical strokes on small Chinese
+            // glyphs. Keep system gamma and contrast, with no RGB subpixels.
+            if let Ok(params) = dw.CreateRenderingParams().and_then(|system| {
+                dw.CreateCustomRenderingParams(
+                    system.GetGamma(),
+                    system.GetEnhancedContrast(),
+                    0.,
+                    DWRITE_PIXEL_GEOMETRY_FLAT,
+                    DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+                )
+            }) {
+                target.SetTextRenderingParams(&params);
+            }
+            let pet = Surface::sized(102, (scale[0] * 96.).round() as u32)?;
             Ok(Self {
                 target,
+                scale,
                 brush,
                 dw,
                 text_error: None,
@@ -200,7 +240,12 @@ impl Canvas {
             );
         }
     }
+    pub fn label_size(&self, size: u8) -> u8 {
+        label_size(size, self.scale[1])
+    }
     pub fn text(&mut self, x: f32, cy: f32, s: &str, size: u8, bold: bool, rgb: u32) {
+        let size = self.label_size(size);
+        let x = (x * self.scale[0]).round() / self.scale[0];
         // SAFETY: cached formats are immutable and DrawText only borrows this UTF-16 slice.
         unsafe {
             let make_font = || -> Result<IDWriteTextFormat> {
@@ -316,7 +361,48 @@ impl Canvas {
         } else {
             0.
         };
-        self.blit(&b, [x, y - offset - 20., 102., 102.]);
+        let area = preview_area(
+            x,
+            y - offset - 20.,
+            self.scale,
+            [self.pet.width, self.pet.height],
+        );
+        self.blit(&b, area);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_labels_grow_at_100_percent_without_widening_body_text() {
+        assert_eq!(label_size(12, 1.), 13);
+        assert_eq!(label_size(11, 1.), 12);
+        assert_eq!(label_size(10, 1.), 11);
+        assert_eq!(label_size(13, 1.), 13);
+        assert_eq!(label_size(48, 1.), 48);
+        assert_eq!(label_size(12, 1.25), 12);
+        assert_eq!(label_size(11, 1.5), 11);
+    }
+
+    #[test]
+    fn clock_preview_maps_one_source_pixel_to_one_screen_pixel() {
+        for (width, height, side) in [(820., 670., 102), (1025., 838., 128), (1230., 1005., 153)] {
+            let scale = [width / 820., height / 670.];
+            for (x, y) in [(535., 331.), (456., 131.)] {
+                let [left, top, w, h] = preview_area(x, y, scale, [side, side]);
+                assert!((left * scale[0] - (x * scale[0]).round()).abs() < 0.001);
+                assert!((top * scale[1] - (y * scale[1]).round()).abs() < 0.001);
+                assert!((w * scale[0] - side as f32).abs() < 0.001);
+                assert!((h * scale[1] - side as f32).abs() < 0.001);
+            }
+        }
+        // A work area too small for 100% must still contain the preview.
+        assert_eq!(
+            preview_area(535., 331., [0.9, 0.9], [102, 102]),
+            [535., 331., 102., 102.]
+        );
     }
 }

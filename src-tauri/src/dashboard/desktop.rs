@@ -446,10 +446,10 @@ impl Edit {
                 0,
                 0,
                 0,
-                1,
+                DEFAULT_CHARSET.into(),
                 0,
                 0,
-                0,
+                ANTIALIASED_QUALITY.into(),
                 0,
                 w!("Microsoft YaHei UI"),
             );

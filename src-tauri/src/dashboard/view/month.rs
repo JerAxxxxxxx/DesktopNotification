@@ -137,7 +137,7 @@ impl Ui<'_> {
             let ink = if chosen {
                 WHITE
             } else if adjacent {
-                0xa9a9be
+                0x80829b
             } else {
                 fg
             };
@@ -169,8 +169,9 @@ impl Ui<'_> {
             } else {
                 MUTED
             };
+            let label_width = label.chars().count() as f32 * f32::from(self.c.label_size(11));
             self.c.text(
-                x + 30. - label.chars().count() as f32 * 5.5,
+                x + (60. - label_width) / 2.,
                 y + 39.,
                 label,
                 11,
@@ -245,7 +246,7 @@ impl Ui<'_> {
             c.text(548., 228., &event, 13, true, WARM);
         }
         c.fill([546., 251., 232., 1.], 0., LINE);
-        c.text(548., 280., "传统黄历", 15, true, INK);
+        c.section_title(548., 280., "传统黄历");
         let mut y = 319.;
         for (tag, words, fill, ink) in [
             ("宜", day.good, MINT, GREEN),

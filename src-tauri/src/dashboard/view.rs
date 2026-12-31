@@ -16,12 +16,13 @@ use crate::{
 };
 
 const INK: u32 = 0x24243f;
-const MUTED: u32 = 0x656780;
+const MUTED: u32 = 0x555971;
 const ACCENT: u32 = 0x6953bb;
 const LAVENDER: u32 = 0xeeeafd;
 const WHITE: u32 = 0xffffff;
 const LINE: u32 = 0xe2e2ef;
 const GREEN: u32 = 0x14876b;
+
 const WEEK: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
 const SKINS: [(Skin, &str); 5] = [
     (Skin::Chick, "鸡哥"),
@@ -31,6 +32,13 @@ const SKINS: [(Skin, &str); 5] = [
     (Skin::Classic, "极简时钟"),
 ];
 const BREAKS: [u16; 4] = [0, 30, 45, 60];
+
+impl Canvas {
+    fn section_title(&mut self, x: f32, cy: f32, text: &str) {
+        // Leave room between strokes in dense Chinese headings at 96 DPI.
+        self.text(x, cy, text, 17, false, INK);
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Hit {
@@ -650,7 +658,7 @@ impl Ui<'_> {
             c.fill([x, 249., 2., 6.], 1., ACCENT);
             c.fill([x, 259., 2., 2.], 1., ACCENT);
         }
-        c.text(84., 249., &title, 15, true, INK);
+        c.section_title(84., 249., &title);
         c.text(84., 271., &sub, 12, false, MUTED);
         c.line(208., 254., 212., 258., 1.4, MUTED);
         c.line(212., 258., 208., 262., 1.4, MUTED);
@@ -676,20 +684,13 @@ impl Ui<'_> {
         } else {
             ("设置发薪日".into(), "选择每月几号".into())
         };
-        c.text(294., 249., &title, 16, true, INK);
+        c.section_title(294., 249., &title);
         c.text(294., 271., &sub, 12, false, MUTED);
         c.line(410., 254., 414., 258., 1.4, MUTED);
         c.line(414., 258., 410., 262., 1.4, MUTED);
         let (count, total) = d.progress(today, sec);
         let pct = count as f32 / total.max(1) as f32;
-        c.text(
-            452.,
-            240.,
-            &format!("{} 年打工进度", today.year()),
-            15,
-            true,
-            INK,
-        );
+        c.section_title(452., 240., &format!("{} 年打工进度", today.year()));
         c.text(723., 240., &format!("{:.1}%", pct * 100.), 15, true, ACCENT);
         c.fill([452., 259., 328., 8.], 4., LINE);
         c.fill([452., 259., 328. * pct, 8.], 4., 0x8876dc);
@@ -717,7 +718,7 @@ impl Ui<'_> {
         let s = &form.draft;
         let dirty = form.dirty();
         self.card([20., 320., 476., 308.]);
-        self.c.text(40., 346., "提醒安排", 16, true, INK);
+        self.c.section_title(40., 346., "提醒安排");
         self.button(Hit::More, [260., 331., 94., 29.], 7., 0xf5f4fb, LAVENDER);
         self.c.text(281., 346., "更多设置", 13, true, ACCENT);
         if dirty {
@@ -810,7 +811,7 @@ impl Ui<'_> {
     fn preview(&mut self, v: &View, left: Option<i32>) -> Result<()> {
         let (skin, hidden, phase) = (v.skin, v.hidden, v.phase);
         self.card([508., 320., 292., 308.]);
-        self.c.text(527., 346., "桌面悬浮窗", 16, true, INK);
+        self.c.section_title(527., 346., "桌面悬浮窗");
         self.switch(Hit::Switch, 750., 337., !hidden);
         self.button(Hit::More, [623., 332., 112., 28.], 7., WHITE, LAVENDER);
         self.c.text(652., 346., "桌宠设置", 12, false, ACCENT);

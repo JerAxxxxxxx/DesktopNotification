@@ -20,7 +20,7 @@ impl Ui<'_> {
         self.card([20., 74., 370., 554.]);
         self.card([405., 74., 395., 554.]);
         let s = &v.form.draft;
-        self.c.text(42., 105., "提醒设置", 16, true, INK);
+        self.c.section_title(42., 105., "提醒设置");
         self.c.text(280., 105., "保存后生效", 12, false, MUTED);
         self.c.text(42., 148., "智能久坐提醒", 14, true, INK);
         let enabled = s.sedentary_minutes != 0;
@@ -75,7 +75,7 @@ impl Ui<'_> {
         }
         self.button(Hit::Save, [256., 575., 110., 34.], 9., ACCENT, 0x503ea5);
         self.c.text(282., 592., "保存设置", 14, true, WHITE);
-        self.c.text(428., 105., "桌面悬浮窗", 16, true, INK);
+        self.c.section_title(428., 105., "桌面悬浮窗");
         self.c.text(671., 105., "即时生效", 12, false, MUTED);
         self.switch(Hit::Switch, 745., 96., !v.hidden);
         let pet = v.look.skin != Skin::Classic;
