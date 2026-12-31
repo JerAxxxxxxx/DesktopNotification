@@ -1,6 +1,6 @@
 [package]
 name = "offwork"
-version = "0.8.1"
+version = "0.8.2"
 description = "A quiet reminder to call it a day"
 license = "MIT"
 authors = ["hugo"]

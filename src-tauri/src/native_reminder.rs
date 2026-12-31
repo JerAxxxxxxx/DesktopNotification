@@ -6,6 +6,11 @@ use super::{
     scheduler::Schedule,
     windows::{reminder_monitor, show_settings},
 };
+use ::windows::Win32::Graphics::{
+    Direct2D::{Common::*, *},
+    Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+    Gdi::HDC as WindowsDC,
+};
 use std::{cell::RefCell, ptr::null_mut, time::Instant};
 use windows_sys::{
     Win32::{
@@ -13,7 +18,10 @@ use windows_sys::{
         Graphics::Gdi::*,
         System::SystemServices::{SS_NOPREFIX, SS_WHITERECT},
         UI::{
-            Controls::{DRAWITEMSTRUCT, EM_GETLINECOUNT, ODS_FOCUS, ODS_SELECTED, ShowScrollBar},
+            Controls::{
+                DRAWITEMSTRUCT, EM_GETLINECOUNT, EM_GETRECT, EM_LINEINDEX, EM_POSFROMCHAR,
+                EM_SETRECT, ODS_FOCUS, ODS_SELECTED, ShowScrollBar,
+            },
             Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_ESCAPE, VK_SHIFT, VK_TAB},
             Shell::{DefSubclassProc, SetWindowSubclass},
             WindowsAndMessaging::*,
@@ -37,6 +45,7 @@ struct Popup {
     bar: i32,
     hwnd: HWND,
     fonts: [HFONT; 3],
+    buttons: Option<ID2D1DCRenderTarget>,
     app: tauri::AppHandle,
     id: u32,
     kind: CardKind,
@@ -66,6 +75,45 @@ pub(super) fn hide() {
 
 fn wide(s: &str) -> Vec<u16> {
     s.replace('\0', " ").encode_utf16().chain([0]).collect()
+}
+
+fn card_family(preferred: &str) -> &str {
+    unsafe extern "system" fn found(
+        _: *const LOGFONTW,
+        _: *const TEXTMETRICW,
+        _: u32,
+        data: LPARAM,
+    ) -> i32 {
+        // SAFETY: EnumFontFamiliesW calls this synchronously with our local flag.
+        unsafe { *(data as *mut bool) = true };
+        0
+    }
+    // CreateFontW alone can silently substitute a different system font.
+    let name = wide(preferred);
+    let mut installed = false;
+    unsafe {
+        let dc = GetDC(null_mut());
+        if !dc.is_null() {
+            EnumFontFamiliesW(
+                dc,
+                name.as_ptr(),
+                Some(found),
+                (&raw mut installed) as LPARAM,
+            );
+            ReleaseDC(null_mut(), dc);
+        }
+    }
+    if installed {
+        preferred
+    } else {
+        "Microsoft YaHei UI"
+    }
+}
+
+#[test]
+fn reminder_uses_installed_family_and_falls_back_for_missing_fonts() {
+    assert_eq!(card_family("Arial"), "Arial");
+    assert_eq!(card_family("Offwork Missing Font"), "Microsoft YaHei UI");
 }
 
 fn win_error() -> String {
@@ -142,6 +190,7 @@ pub(super) fn show(
         if hwnd.is_null() {
             return Err(win_error());
         }
+        let family = wide(card_family("JetBrains Maple Mono"));
         let font = |size, weight| {
             CreateFontW(
                 -px(size),
@@ -155,9 +204,9 @@ pub(super) fn show(
                 DEFAULT_CHARSET.into(),
                 0,
                 0,
-                CLEARTYPE_QUALITY.into(),
+                ANTIALIASED_QUALITY.into(),
                 0,
-                w!("Microsoft YaHei UI"),
+                family.as_ptr(),
             )
         };
         let popup = Popup {
@@ -169,7 +218,8 @@ pub(super) fn show(
             app: app.clone(),
             id: card.id,
             kind: card.kind,
-            fonts: [font(15, 600), font(13, 400), font(12, 400)],
+            fonts: [font(15, 600), font(14, 400), font(12, 400)],
+            buttons: button_target().ok(),
         };
         if SetWindowSubclass(hwnd, Some(window_proc), 1, 0) == 0 {
             return Err(win_error());
@@ -204,10 +254,22 @@ pub(super) fn show(
                     return Err(win_error());
                 }
                 SendMessageW(child, WM_SETFONT, font as usize, 0);
-                // The 48-DIP body fits two lines at 13 DIP. Count wrapped lines
-                // with the actual font rather than guessing from text length.
-                if id == MESSAGE && SendMessageW(child, EM_GETLINECOUNT, 0, 0) <= 2 {
-                    ShowScrollBar(child, SB_VERT, 0);
+                if id == MESSAGE {
+                    if SendMessageW(child, EM_GETLINECOUNT, 0, 0) <= 2 {
+                        ShowScrollBar(child, SB_VERT, 0);
+                    } else {
+                        // Clip at the actual third line so fractional DPI and font
+                        // metrics never leave half a row above the buttons.
+                        let mut text = RECT::default();
+                        SendMessageW(child, EM_GETRECT, 0, (&raw mut text) as LPARAM);
+                        let third = SendMessageW(child, EM_LINEINDEX, 2, 0);
+                        let pos = SendMessageW(child, EM_POSFROMCHAR, third as WPARAM, 0);
+                        let y = (pos as i32) >> 16;
+                        if y > text.top && y < text.bottom {
+                            text.bottom = y;
+                            SendMessageW(child, EM_SETRECT, 0, (&raw const text) as LPARAM);
+                        }
+                    }
                 }
                 if style & WS_TABSTOP != 0 && SetWindowSubclass(child, Some(key_proc), 1, 0) == 0 {
                     return Err(win_error());
@@ -429,14 +491,74 @@ unsafe extern "system" fn window_proc(
     }
 }
 
+fn button_target() -> ::windows::core::Result<ID2D1DCRenderTarget> {
+    // SAFETY: the popup owns one DC target for its lifetime on the UI thread.
+    unsafe {
+        let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+        factory.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_IGNORE,
+            },
+            // The owner-draw bounds are already in physical pixels.
+            dpiX: 96.,
+            dpiY: 96.,
+            ..Default::default()
+        })
+    }
+}
+
+fn rounded_button(
+    target: &ID2D1DCRenderTarget,
+    item: &DRAWITEMSTRUCT,
+    fill: u32,
+) -> ::windows::core::Result<()> {
+    let b = item.rcItem;
+    let rect = ::windows::Win32::Foundation::RECT {
+        left: b.left,
+        top: b.top,
+        right: b.right,
+        bottom: b.bottom,
+    };
+    let width = (b.right - b.left) as f32;
+    let height = (b.bottom - b.top) as f32;
+    let color = |v: u32| D2D1_COLOR_F {
+        r: (v & 255) as f32 / 255.,
+        g: ((v >> 8) & 255) as f32 / 255.,
+        b: ((v >> 16) & 255) as f32 / 255.,
+        a: 1.,
+    };
+    // SAFETY: bind only for this WM_DRAWITEM and finish before GDI draws text.
+    unsafe {
+        target.BindDC(WindowsDC(item.hDC), &rect)?;
+        let brush = target.CreateSolidColorBrush(&color(fill), None)?;
+        target.BeginDraw();
+        target.Clear(Some(&color(0xffffff)));
+        target.FillRoundedRectangle(
+            &D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: 0.,
+                    top: 0.,
+                    right: width,
+                    bottom: height,
+                },
+                radiusX: height / 4.,
+                radiusY: height / 4.,
+            },
+            &brush,
+        );
+        target.EndDraw(None, None)
+    }
+}
+
 fn draw_button(item: &DRAWITEMSTRUCT) {
-    let tone = ACTIVE
+    let (tone, target) = ACTIVE
         .with(|slot| {
             slot.try_borrow()
                 .ok()
-                .and_then(|state| state.as_ref().map(|p| accent(p.kind)))
+                .and_then(|state| state.as_ref().map(|p| (accent(p.kind), p.buttons.clone())))
         })
-        .unwrap_or(0x73665d);
+        .unwrap_or((0x73665d, None));
     let dc = item.hDC;
     let mut bounds = item.rcItem;
     let pressed = item.itemState & ODS_SELECTED != 0;
@@ -449,12 +571,16 @@ fn draw_button(item: &DRAWITEMSTRUCT) {
     // SAFETY: use only the provided paint DC and restore all selected objects.
     unsafe {
         let saved = SaveDC(dc);
-        FillRect(dc, &bounds, GetStockObject(WHITE_BRUSH) as HBRUSH);
-        SelectObject(dc, GetStockObject(DC_BRUSH));
-        SetDCBrushColor(dc, fill);
-        SelectObject(dc, GetStockObject(NULL_PEN));
-        let radius = bounds.bottom / 2;
-        RoundRect(dc, 0, 0, bounds.right, bounds.bottom, radius, radius);
+        if fill == 0xffffff || !target.is_some_and(|t| rounded_button(&t, item, fill).is_ok()) {
+            FillRect(dc, &bounds, GetStockObject(WHITE_BRUSH) as HBRUSH);
+            if fill != 0xffffff {
+                SelectObject(dc, GetStockObject(DC_BRUSH));
+                SetDCBrushColor(dc, fill);
+                SelectObject(dc, GetStockObject(NULL_PEN));
+                let diameter = bounds.bottom / 2;
+                RoundRect(dc, 0, 0, bounds.right, bounds.bottom, diameter, diameter);
+            }
+        }
         SelectObject(dc, SendMessageW(item.hwndItem, WM_GETFONT, 0, 0) as HFONT);
         SetTextColor(dc, ink);
         SetBkMode(dc, TRANSPARENT as i32);
