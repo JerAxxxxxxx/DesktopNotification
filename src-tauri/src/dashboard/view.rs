@@ -18,6 +18,7 @@ use crate::{
 const INK: u32 = 0x24243f;
 const MUTED: u32 = 0x555971;
 const ACCENT: u32 = 0x6953bb;
+const ACTION: u32 = 0x5944af;
 const LAVENDER: u32 = 0xeeeafd;
 const WHITE: u32 = 0xffffff;
 const LINE: u32 = 0xe2e2ef;
@@ -714,13 +715,18 @@ impl Ui<'_> {
             MUTED,
         );
     }
+    fn save_button(&mut self, x: f32, width: f32) {
+        self.button(Hit::Save, [x, 575., width, 34.], 9., ACTION, 0x49369b);
+        self.c
+            .text(x + (width - 64.) / 2., 592., "保存设置", 16, false, WHITE);
+    }
     fn form(&mut self, form: &Form, sitting: &str, progress: Option<f32>) {
         let s = &form.draft;
         let dirty = form.dirty();
         self.card([20., 320., 476., 308.]);
         self.c.section_title(40., 346., "提醒安排");
         self.button(Hit::More, [260., 331., 94., 29.], 7., 0xf5f4fb, LAVENDER);
-        self.c.text(281., 346., "更多设置", 13, true, ACCENT);
+        self.c.text(277., 346., "更多设置", 15, false, ACTION);
         if dirty {
             self.button(Hit::Undo, [364., 331., 114., 29.], 7., WHITE, LAVENDER);
             self.c
@@ -804,9 +810,8 @@ impl Ui<'_> {
         }
         self.c.fill([40., 561., 437., 1.], 0., LINE);
         self.button(Hit::Test, [39., 575., 109., 34.], 9., 0xf4f2fc, LAVENDER);
-        self.c.text(65., 592., "测试提醒", 14, true, ACCENT);
-        self.button(Hit::Save, [368., 575., 109., 34.], 9., ACCENT, 0x503ea5);
-        self.c.text(394., 592., "保存设置", 14, true, WHITE);
+        self.c.text(62., 592., "测试提醒", 16, false, ACTION);
+        self.save_button(368., 109.);
     }
     fn preview(&mut self, v: &View, left: Option<i32>) -> Result<()> {
         let (skin, hidden, phase) = (v.skin, v.hidden, v.phase);
@@ -814,20 +819,21 @@ impl Ui<'_> {
         self.c.section_title(527., 346., "桌面悬浮窗");
         self.switch(Hit::Switch, 750., 337., !hidden);
         self.button(Hit::More, [623., 332., 112., 28.], 7., WHITE, LAVENDER);
-        self.c.text(652., 346., "桌宠设置", 12, false, ACCENT);
+        self.c.text(649., 346., "桌宠设置", 15, false, ACTION);
         let (_, name) = SKINS[skin];
         self.button(Hit::Pet, [526., 368., 256., 109.], 12., 0xf5f4fb, 0xefedf9);
         self.button(Hit::Skin, [655., 398., 116., 46.], 10., 0xebe8fa, 0xded8fa);
-        self.c.text(666., 420., name, 14, true, INK);
+        self.c.text(666., 420., name, 16, false, INK);
         self.c.line(747., 419., 751., 423., 1.5, ACCENT);
         self.c.line(751., 423., 755., 419., 1.5, ACCENT);
         let (frame, _) = v.pet_frame(left);
         self.c.pet(535., 371., &frame)?;
         if v.look.skin == Skin::Chick {
             self.button(Hit::Play, [672., 484., 109., 28.], 8., LAVENDER, 0xdfdbff);
-            self.c.text(686., 498., "鸡哥罚球 · 3 球", 12, true, ACCENT);
+            self.c
+                .text(679., 498., "鸡哥罚球 · 3 球", 14, false, ACTION);
         }
-        self.c.text(527., 500., "状态预览", 13, true, INK);
+        self.c.text(527., 500., "状态预览", 15, false, INK);
         for (i, title) in ["实时", "平时", "半小时内", "加班", "周五", "节前"]
             .iter()
             .enumerate()

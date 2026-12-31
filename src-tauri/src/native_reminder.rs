@@ -20,7 +20,7 @@ use windows_sys::{
         UI::{
             Controls::{
                 DRAWITEMSTRUCT, EM_GETLINECOUNT, EM_GETRECT, EM_LINEINDEX, EM_POSFROMCHAR,
-                EM_SETRECT, ODS_FOCUS, ODS_SELECTED, ShowScrollBar,
+                EM_SETMARGINS, EM_SETRECT, ODS_FOCUS, ODS_SELECTED, ShowScrollBar,
             },
             Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_ESCAPE, VK_SHIFT, VK_TAB},
             Shell::{DefSubclassProc, SetWindowSubclass},
@@ -239,7 +239,7 @@ pub(super) fn show(
                 let child = CreateWindowExW(
                     0,
                     class,
-                    wide(label).as_ptr(),
+                    wide(if id == MESSAGE { "" } else { label }).as_ptr(),
                     WS_VISIBLE | WS_CHILD | style,
                     px(x),
                     px(y),
@@ -255,9 +255,20 @@ pub(super) fn show(
                 }
                 SendMessageW(child, WM_SETFONT, font as usize, 0);
                 if id == MESSAGE {
-                    if SendMessageW(child, EM_GETLINECOUNT, 0, 0) <= 2 {
-                        ShowScrollBar(child, SB_VERT, 0);
-                    } else {
+                    // EDIT can retain the initial line breaks after a margin
+                    // change. Set the text only after the full width is available.
+                    ShowScrollBar(child, SB_VERT, 0);
+                    SendMessageW(
+                        child,
+                        EM_SETMARGINS,
+                        (EC_LEFTMARGIN | EC_RIGHTMARGIN) as WPARAM,
+                        0,
+                    );
+                    if SetWindowTextW(child, wide(label).as_ptr()) == 0 {
+                        return Err(win_error());
+                    }
+                    if SendMessageW(child, EM_GETLINECOUNT, 0, 0) > 2 {
+                        ShowScrollBar(child, SB_VERT, 1);
                         // Clip at the actual third line so fractional DPI and font
                         // metrics never leave half a row above the buttons.
                         let mut text = RECT::default();
@@ -276,23 +287,23 @@ pub(super) fn show(
                 }
                 Ok(())
             };
-        let [bold, body, small] = popup.fonts;
+        let [bold, button, small] = popup.fonts;
         control(TITLE, title, [15, 10, 245, 24], bold)?;
         control(CLOSE, "×", [278, 5, 34, 30], bold)?;
         control(
             MESSAGE,
             &card.message.replace("\r\n", "\n").replace('\n', "\r\n"),
-            [13, 39, 294, 48],
-            body,
+            [15, 39, 290, 48],
+            bold,
         )?;
         control(
             PRIMARY,
             primary,
             [13, 94, if later.is_some() { 145 } else { 294 }, 32],
-            body,
+            button,
         )?;
         if let Some(label) = later {
-            control(LATER, &label, [165, 94, 142, 32], body)?;
+            control(LATER, &label, [165, 94, 142, 32], button)?;
         }
         if card.kind == CardKind::Preview {
             control(FOOTER, "预览操作仅关闭此卡片", [15, 136, 200, 21], small)?;
@@ -473,10 +484,10 @@ unsafe extern "system" fn window_proc(
                 let dc = wp as HDC;
                 SetTextColor(
                     dc,
-                    if GetDlgCtrlID(lp as HWND) == TITLE {
-                        0x4e2537
-                    } else {
-                        0x755869
+                    match GetDlgCtrlID(lp as HWND) {
+                        TITLE => 0x4e2537,
+                        MESSAGE => 0x462d30,
+                        _ => 0x755869,
                     },
                 );
                 SetBkColor(dc, 0xffffff);
